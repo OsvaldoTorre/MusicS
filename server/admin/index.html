@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MusicS · Administración</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 24px; }
+  h1 { margin-top: 0; font-size: 22px; }
+  .card { background: #1c1c1c; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  input { background: #2a2a2a; border: 1px solid #333; color: #eee; padding: 8px; border-radius: 6px; margin: 4px; }
+  button { background: #7c4dff; color: #fff; border: 0; padding: 8px 12px; border-radius: 6px; cursor: pointer; margin: 2px; }
+  button.danger { background: #c62828; }
+  button.ghost { background: #333; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid #2a2a2a; }
+  .vencida { color: #ff6b6b; }
+  .activa { color: #7cfc7c; }
+  .hidden { display: none; }
+  #msg { color: #ffb74d; min-height: 20px; }
+</style>
+</head>
+<body>
+
+<div id="login" class="card" style="max-width:320px">
+  <h1>Entrar</h1>
+  <input id="lu" placeholder="Usuario"><br>
+  <input id="lp" type="password" placeholder="Contraseña"><br>
+  <button id="btnLogin">Entrar</button>
+</div>
+
+<div id="panel" class="hidden">
+  <h1>Usuarios</h1>
+  <div class="card">
+    <input id="nu" placeholder="Nuevo usuario">
+    <input id="np" type="password" placeholder="Contraseña">
+    <input id="nd" type="number" value="30" min="0" style="width:70px"> días
+    <button id="btnCreate">Crear</button>
+    <button class="ghost" id="btnScan">Escanear biblioteca</button>
+    <button class="ghost" id="btnLogout">Salir</button>
+  </div>
+  <div class="card">
+    <table>
+      <thead><tr><th>Usuario</th><th>Rol</th><th>Vence</th><th>Estado</th><th>Acciones</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <div id="msg"></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const msg = (t) => { $('msg').textContent = t; };
+
+async function api(path, opts = {}) {
+  const r = await fetch('/api' + path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.status);
+  return data;
+}
+
+function fecha(ts) {
+  return ts ? new Date(ts).toLocaleDateString('es-MX') : 'Sin vencimiento';
+}
+
+function estado(u) {
+  if (!u.expires_at) return '<span class="activa">Activa</span>';
+  return u.expires_at < Date.now()
+    ? '<span class="vencida">Vencida</span>'
+    : '<span class="activa">Activa</span>';
+}
+
+async function cargar() {
+  const users = await api('/admin/users');
+  $('rows').innerHTML = users.map((u) => `
+    <tr>
+      <td>${u.username}</td>
+      <td>${u.role}</td>
+      <td>${fecha(u.expires_at)}</td>
+      <td>${estado(u)}</td>
+      <td>${u.role === 'admin' ? '' : `
+        <button onclick="extender(${u.id}, 30)">+30 días</button>
+        <button class="ghost" onclick="vencer(${u.id})">Dar de baja</button>
+        <button class="danger" onclick="borrar(${u.id}, '${u.username}')">Eliminar</button>`}
+      </td>
+    </tr>`).join('');
+}
+
+async function accion(fn, ok) {
+  try {
+    await fn();
+    msg(ok);
+    await cargar();
+  } catch (e) {
+    msg('Error: ' + e.message);
+  }
+}
+
+window.extender = (id, days) => accion(
+  () => api('/admin/users/' + id, { method: 'PATCH', body: JSON.stringify({ days }) }),
+  'Vigencia extendida'
+);
+
+window.vencer = (id) => accion(
+  () => api('/admin/users/' + id, { method: 'PATCH', body: JSON.stringify({ expire: true }) }),
+  'Cuenta dada de baja'
+);
+
+window.borrar = (id, name) => {
+  if (!confirm('¿Eliminar a ' + name + '?')) return;
+  accion(() => api('/admin/users/' + id, { method: 'DELETE' }), 'Usuario eliminado');
+};
+
+function mostrar() {
+  $('login').classList.add('hidden');
+  $('panel').classList.remove('hidden');
+  cargar().catch((e) => msg('Error: ' + e.message));
+}
+
+$('btnLogin').onclick = async () => {
+  try {
+    const u = await api('/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: $('lu').value, password: $('lp').value }),
+    });
+    if (u.role !== 'admin') throw new Error('solo administradores');
+    mostrar();
+  } catch (e) {
+    msg('Error: ' + e.message);
+  }
+};
+
+$('btnCreate').onclick = () => accion(
+  () => api('/admin/users', {
+    method: 'POST',
+    body: JSON.stringify({
+      username: $('nu').value,
+      password: $('np').value,
+      days: Number($('nd').value),
+    }),
+  }),
+  'Usuario creado'
+);
+
+$('btnScan').onclick = async () => {
+  try {
+    const r = await api('/admin/scan', { method: 'POST' });
+    msg('Canciones encontradas: ' + r.tracks);
+  } catch (e) {
+    msg('Error: ' + e.message);
+  }
+};
+
+$('btnLogout').onclick = async () => {
+  await api('/logout', { method: 'POST' });
+  location.reload();
+};
+
+// Si ya hay sesión de administrador, entra directo
+api('/me').then((u) => { if (u.role === 'admin') mostrar(); }).catch(() => {});
+</script>
+</body>
+</html>

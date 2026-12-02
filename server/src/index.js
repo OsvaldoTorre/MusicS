@@ -125,6 +125,40 @@ app.get('/api/stream/:id', { preHandler: requireAuth }, async (req, reply) => {
   return reply.send(fs.createReadStream(track.path));
 });
 
+// Admin: listar usuarios
+app.get('/api/admin/users', { preHandler: requireAdmin }, async () =>
+  db.prepare('SELECT id, username, role, expires_at FROM users ORDER BY id').all()
+);
+
+// Admin: extender vigencia (days) o dar de baja (expire: true)
+app.patch('/api/admin/users/:id', { preHandler: requireAdmin }, async (req, reply) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!user) return reply.code(404).send({ error: 'no existe' });
+
+  const { days, expire } = req.body || {};
+  if (expire) {
+    db.prepare('UPDATE users SET expires_at = ? WHERE id = ?').run(Date.now() - 1, user.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    return { ok: true, expires_at: Date.now() - 1 };
+  }
+  if (days !== undefined) {
+    const base = Math.max(Date.now(), user.expires_at || 0);
+    const expires_at = days ? base + days * 86400000 : null;
+    db.prepare('UPDATE users SET expires_at = ? WHERE id = ?').run(expires_at, user.id);
+    return { ok: true, expires_at };
+  }
+  return reply.code(400).send({ error: 'indica days o expire' });
+});
+
+// Admin: eliminar usuario (no puedes eliminarte a ti mismo)
+app.delete('/api/admin/users/:id', { preHandler: requireAdmin }, async (req, reply) => {
+  const id = Number(req.params.id);
+  if (id === req.user.id) return reply.code(400).send({ error: 'no puedes eliminar tu propia cuenta' });
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+  db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  return { ok: true };
+});
+
 const PORT = process.env.PORT || 3000;
 await app.listen({ port: PORT, host: '0.0.0.0' });
 
