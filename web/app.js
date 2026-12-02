@@ -17,8 +17,8 @@ const fmt = (s) => {
 
 async function api(path, opts = {}) {
   const r = await fetch('/api' + path, {
-    headers: { 'Content-Type': 'application/json' },
     ...opts,
+    headers: opts.body ? { 'Content-Type': 'application/json' } : {},
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || r.status);
