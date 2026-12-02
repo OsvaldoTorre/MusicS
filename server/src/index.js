@@ -9,11 +9,13 @@ import { scanLibrary } from './library.js';
 const app = Fastify({ logger: true });
 await app.register(cookie);
 
+const normalize = (name) => String(name || '').trim().toLowerCase();
+
 // Crea el administrador inicial desde variables de entorno (solo si no existe)
 const { ADMIN_USER, ADMIN_PASSWORD } = process.env;
 if (ADMIN_USER && ADMIN_PASSWORD && !db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
   db.prepare('INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)')
-    .run(ADMIN_USER, bcrypt.hashSync(ADMIN_PASSWORD, 10), 'admin');
+    .run(normalize(ADMIN_USER), bcrypt.hashSync(ADMIN_PASSWORD, 10), 'admin');
   app.log.info('Administrador inicial creado');
 }
 
@@ -47,8 +49,7 @@ app.get('/api/health', async () => ({ ok: true }));
 
 app.post('/api/login', async (req, reply) => {
   const { username, password } = req.body || {};
-  const user = db.prepare('SELECT * FROM users WHERE username = ?')
-  .get(String(username || '').trim().toLowerCase());
+  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(normalize(username));
   if (!user || !bcrypt.compareSync(password || '', user.password_hash)) {
     return reply.code(401).send({ error: 'credenciales inválidas' });
   }
@@ -78,14 +79,15 @@ app.get('/api/me', { preHandler: requireAuth }, async (req) => req.user);
 app.post('/api/admin/users', { preHandler: requireAdmin }, async (req, reply) => {
   const { username, password, days = 30, role = 'user' } = req.body || {};
   if (!username || !password) return reply.code(400).send({ error: 'faltan datos' });
+  const name = normalize(username);
   const expires_at = days ? Date.now() + days * 86400000 : null;
   try {
-  db.prepare('INSERT INTO users (username, password_hash, role, expires_at) VALUES (?, ?, ?, ?)')
-  .run(String(username).trim().toLowerCase(), bcrypt.hashSync(password, 10), role, expires_at);
+    db.prepare('INSERT INTO users (username, password_hash, role, expires_at) VALUES (?, ?, ?, ?)')
+      .run(name, bcrypt.hashSync(password, 10), role, expires_at);
   } catch {
     return reply.code(409).send({ error: 'el usuario ya existe' });
   }
-  return { ok: true, username, expires_at };
+  return { ok: true, username: name, expires_at };
 });
 
 app.post('/api/admin/scan', { preHandler: requireAdmin }, async () => ({
