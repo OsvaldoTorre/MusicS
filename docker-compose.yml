@@ -4,7 +4,10 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      - ./music:/music:ro
+      # Sin :ro: el servidor necesita escribir aquí para guardar las
+      # descargas de "Descargar música" (admin). La música sigue
+      # gestionándose desde esta carpeta; el escaneo solo lee.
+      - ./music:/music
       - ./data:/data
     environment:
       - ADMIN_USER=${ADMIN_USER}

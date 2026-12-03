@@ -28,6 +28,25 @@ db.exec(`
     artist TEXT,
     album TEXT,
     duration REAL,
-    lyrics TEXT
+    lyrics TEXT,
+    genre TEXT
+  );
+  CREATE TABLE IF NOT EXISTS download_requests (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    query TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER,
+    error TEXT
   );
 `);
+
+// Migración segura para bases ya existentes (creadas antes de la columna genre):
+// solo se agrega si todavía no existe, para no romper bases viejas.
+const trackColumns = db.prepare('PRAGMA table_info(tracks)').all();
+if (!trackColumns.some((col) => col.name === 'genre')) {
+  db.exec('ALTER TABLE tracks ADD COLUMN genre TEXT');
+}

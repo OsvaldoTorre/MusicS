@@ -25,24 +25,35 @@ export async function scanLibrary() {
     return 0;
   }
   const upsert = db.prepare(`
-    INSERT INTO tracks (path, title, artist, album, duration, lyrics)
-    VALUES (@path, @title, @artist, @album, @duration, @lyrics)
+    INSERT INTO tracks (path, title, artist, album, duration, lyrics, genre)
+    VALUES (@path, @title, @artist, @album, @duration, @lyrics, @genre)
     ON CONFLICT(path) DO UPDATE SET
       title = excluded.title, artist = excluded.artist, album = excluded.album,
-      duration = excluded.duration, lyrics = excluded.lyrics
+      duration = excluded.duration, lyrics = excluded.lyrics, genre = excluded.genre
   `);
 
   let count = 0;
   for (const file of files) {
     try {
       const meta = await parseFile(file, { duration: true });
+      // La letra desde un archivo .lrc hermano (mismo nombre base que el
+      // audio) tiene prioridad sobre la letra embebida en el archivo.
+      let lyrics = meta.common.lyrics?.[0]?.text ?? null;
+      const lrcPath = path.join(path.dirname(file), `${path.parse(file).name}.lrc`);
+      try {
+        const lrc = await fs.readFile(lrcPath, 'utf8');
+        if (lrc.trim()) lyrics = lrc;
+      } catch {
+        // Sin .lrc hermano: se queda la letra embebida (o null).
+      }
       upsert.run({
         path: file,
         title: meta.common.title || path.parse(file).name,
         artist: meta.common.artist || null,
         album: meta.common.album || null,
         duration: meta.format.duration || null,
-        lyrics: meta.common.lyrics?.[0]?.text ?? null,
+        lyrics,
+        genre: meta.common.genre?.[0] ?? null,
       });
       count++;
     } catch (err) {
