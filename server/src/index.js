@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { db } from './db.js';
 import { scanLibrary } from './library.js';
+import { mimeTypeForFile } from './formats.js';
 
 const app = Fastify({ logger: true });
 await app.register(cookie);
@@ -178,7 +179,7 @@ app.get('/api/stream/:id', { preHandler: requireAuth }, async (req, reply) => {
     // El archivo ya no está en disco: 404 limpio en vez de una excepción.
     return reply.code(404).send({ error: 'archivo no encontrado' });
   }
-  reply.header('Accept-Ranges', 'bytes').type('audio/mpeg');
+  reply.header('Accept-Ranges', 'bytes').type(mimeTypeForFile(track.path));
 
   const range = req.headers.range;
   if (!range) {
