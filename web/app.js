@@ -106,10 +106,10 @@ function coverHTML(track, cls) {
   const initial = esc(String(track.title || '?').trim().charAt(0).toUpperCase() || '?');
   // Las <img> no pueden mandar headers: el token de invitado va en la URL.
   const guestQs = guest && guest.guestToken ? '?guestToken=' + encodeURIComponent(guest.guestToken) : '';
+  // La radio en vivo no es un track: no tiene portada que pedir.
+  const img = track.live ? '' : '<img src="/api/cover/' + esc(String(track.id)) + guestQs + '" alt="" loading="lazy" onerror="this.remove()">';
   return '<span class="cover ' + esc(cls || '') + '" style="background:' + gradientFor(key) + '">' +
-    '<span aria-hidden="true">' + initial + '</span>' +
-    '<img src="/api/cover/' + esc(String(track.id)) + guestQs + '" alt="" loading="lazy" onerror="this.remove()">' +
-    '</span>';
+    '<span aria-hidden="true">' + initial + '</span>' + img + '</span>';
 }
 function formatBadge(t) {
   return t && t.format ? '<span class="badge">' + esc(String(t.format).toUpperCase()) + '</span>' : '';
@@ -189,7 +189,8 @@ let queue = [];
 let queuePos = -1;
 let shuffle = false;
 let repeatMode = 0; // 0 apagado, 1 todo, 2 una
-let radioGenre = null;
+let radioGenre = null; // nombre de la estación en vivo sonando (o null)
+let liveStation = null; // estación real de Radio Browser sonando (o null)
 let currentView = 'inicio';
 let searchFilter = 'todo';
 let selectedGenre = '';
@@ -204,15 +205,6 @@ let sleepIntervalId = null;
 let sleepUntil = null;
 let blobUrls = {};
 const OFFLINE_CACHE = 'musics-offline-v1';
-
-const STATIONS = [
-  { genre: 'Rock', terms: ['rock'] },
-  { genre: 'Pop', terms: ['pop'] },
-  { genre: 'Latina', terms: ['latin', 'latina', 'reguet', 'reggaeton', 'salsa', 'bachata', 'cumbia', 'urbano'] },
-  { genre: 'Electrónica', terms: ['electr', 'dance', 'techno', 'house', 'edm'] },
-  { genre: 'Jazz', terms: ['jazz', 'blues', 'swing'] },
-  { genre: 'Acústica', terms: ['acúst', 'acoustic', 'folk', 'unplugged'] },
-];
 const FRIENDS = [
   { name: 'Ana', note: 'Escuchando rock clásico' },
   { name: 'Bruno', note: 'Escuchando pop en español' },
@@ -267,7 +259,7 @@ function showView(name) {
   if (name === 'reproductor') { renderFullPlayer(); renderQueue(); }
   if (name === 'favoritos') renderFavsHistory();
   if (name === 'descubrir') renderDiscover();
-  if (name === 'radio') renderRadio();
+  if (name === 'radio') loadRadioSections();
   if (name === 'amigos') renderFriends();
   if (name === 'wrapped') renderWrapped();
   if (name === 'perfil') renderProfile();
@@ -958,6 +950,7 @@ function exitGuest() {
   queue = [];
   queuePos = -1;
   radioGenre = null;
+  liveStation = null;
   showLogin();
   applyGuestMode();
 }
@@ -1113,45 +1106,126 @@ function renderDiscover() {
   });
 }
 
-/* ---------- Radio en vivo ---------- */
-function pseudoGenreIndex(t) {
-  return hashStr(t.artist || t.title || '') % STATIONS.length;
+/* ---------- Radio en vivo (estaciones reales, Radio Browser) ----------
+   Las estaciones vienen del servidor (GET /api/radio/top y
+   /api/radio/stations), que hace de proxy con caché. El audio se
+   reproduce directo desde la URL del stream: es en vivo, sin seek,
+   sin descarga offline y sin cola (cuando termina, no avanza sola). */
+let radioStations = { top: [], mexico: [], search: null }; // search null = sin búsqueda
+let radioById = {};
+let radioLoaded = false;
+
+function stationSub(st) {
+  const parts = [];
+  if (st.country) parts.push(st.country);
+  if (st.bitrate) parts.push(st.bitrate + ' kbps');
+  if (st.tags && st.tags.length) parts.push(st.tags[0]);
+  return parts.join(' · ') || 'Radio en vivo';
 }
-function stationTracks(genre) {
-  const st = STATIONS.find((s) => s.genre === genre);
-  if (!st) return [];
-  const matched = tracks.filter((t) => {
-    const g = (t.genre || '').toLowerCase();
-    if (g) return st.terms.some((term) => g.includes(term));
-    return STATIONS[pseudoGenreIndex(t)].genre === genre;
+function renderStationGrid(el, stations) {
+  const list = stations || [];
+  list.forEach((st) => { radioById[st.id] = st; });
+  el.innerHTML = list.map((st) => {
+    const active = liveStation && liveStation.id === st.id;
+    const cover = st.favicon
+      ? '<span class="cover"><img src="' + esc(st.favicon) + '" alt="" loading="lazy" onerror="this.remove()"></span>'
+      : '<span class="cover" style="background:' + gradientFor(st.name) + '"><span aria-hidden="true">' + icon('radio') + '</span></span>';
+    return '<button class="card station-card" data-station-id="' + esc(st.id) + '">' + cover +
+      '<span class="card-title">' + esc(st.name) + '</span><br>' +
+      '<span class="card-sub">' + esc(stationSub(st)) + '</span><br>' +
+      '<span class="live-dot">' + (active ? '● SONANDO EN VIVO' : 'EN VIVO') + '</span></button>';
+  }).join('') || '<p class="muted">No hay estaciones para mostrar.</p>';
+  el.querySelectorAll('[data-station-id]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const st = radioById[b.dataset.stationId];
+      if (st) playRadioStation(st);
+    });
   });
-  if (matched.length) return matched;
-  return seededShuffle(tracks, hashStr('radio-' + genre)).slice(0, 10);
 }
 function renderRadio() {
-  $('stationGrid').innerHTML = STATIONS.map((st) => {
-    const n = stationTracks(st.genre).length;
-    const active = radioGenre === st.genre;
-    return '<button class="card station-card" data-station="' + esc(st.genre) + '">' +
-      '<span class="cover" style="background:' + gradientFor(st.genre) + '"><span aria-hidden="true">' + icon('radio') + '</span></span>' +
-      '<span class="card-title">Radio ' + esc(st.genre) + '</span><br>' +
-      '<span class="card-sub">' + n + ' canciones de tu biblioteca</span><br>' +
-      '<span class="live-dot">' + (active ? '● SONANDO EN VIVO' : 'EN VIVO') + '</span></button>';
-  }).join('');
-  $('stationGrid').querySelectorAll('[data-station]').forEach((b) => {
-    b.addEventListener('click', () => startRadio(b.dataset.station));
-  });
-  $('radioNow').textContent = radioGenre && currentTrack
-    ? 'Sonando: Radio ' + radioGenre + ' — ' + currentTrack.title + ' de ' + (currentTrack.artist || 'Artista desconocido')
+  const searching = radioStations.search !== null;
+  $('radioTopTitle').textContent = searching ? 'Resultados' : 'Más escuchadas';
+  $('radioMexicoSection').classList.toggle('hidden', searching);
+  $('radioClearSearchBtn').classList.toggle('hidden', !searching);
+  renderStationGrid($('stationGrid'), searching ? radioStations.search : radioStations.top);
+  if (!searching) renderStationGrid($('mexicoGrid'), radioStations.mexico);
+  $('radioNow').textContent = liveStation
+    ? 'Sonando: ' + liveStation.name + (liveStation.country ? ' — ' + liveStation.country : '')
     : '';
 }
-function startRadio(genre) {
-  const list = stationTracks(genre);
-  if (!list.length) return;
-  const ordered = seededShuffle(list, hashStr('radio-' + genre + '-' + todayKey()));
-  try { localStorage.setItem(LS.radio, '1'); } catch { /* sin almacenamiento */ }
-  playTrack(ordered[0].id, { queueIds: ordered.map((t) => String(t.id)), radio: genre });
+async function loadRadioSections() {
+  if (radioLoaded) { renderRadio(); return; }
+  const msg = $('radioMsg');
+  if (msg) msg.textContent = '';
+  try {
+    const [top, mx] = await Promise.all([
+      api('/radio/top?limit=12'),
+      api('/radio/stations?country=Mexico&limit=12'),
+    ]);
+    radioStations.top = top.stations || [];
+    radioStations.mexico = mx.stations || [];
+    radioLoaded = true;
+  } catch {
+    if (msg) msg.textContent = 'No se pudieron cargar las estaciones. Revisá tu conexión e intentá de nuevo.';
+  }
   renderRadio();
+}
+$('radioSearchForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = $('radioMsg');
+  const name = $('radioSearchName').value.trim();
+  const country = $('radioSearchCountry').value.trim();
+  const tag = $('radioSearchTag').value;
+  if (!name && !country && !tag) {
+    msg.textContent = 'Escribí un nombre, un país o elegí un género para buscar.';
+    return;
+  }
+  const q = new URLSearchParams({ limit: '24' });
+  if (name) q.set('name', name);
+  if (country) q.set('country', country);
+  if (tag) q.set('tag', tag);
+  msg.textContent = '';
+  try {
+    const data = await api('/radio/stations?' + q.toString());
+    radioStations.search = data.stations || [];
+    if (!radioStations.search.length) msg.textContent = 'No encontramos estaciones con esa búsqueda.';
+  } catch {
+    radioStations.search = [];
+    msg.textContent = 'No se pudieron buscar estaciones. Revisá tu conexión e intentá de nuevo.';
+  }
+  renderRadio();
+});
+$('radioClearSearchBtn').addEventListener('click', () => {
+  radioStations.search = null;
+  $('radioMsg').textContent = '';
+  renderRadio();
+});
+async function playRadioStation(st) {
+  if (isGuestMode()) {
+    const msg = $('partyMsg');
+    if (msg) msg.textContent = 'Los invitados no reproducen audio en su dispositivo: la música suena en el equipo del anfitrión. Pedí canciones con "Agregar a la cola".';
+    return;
+  }
+  liveStation = st;
+  radioGenre = st.name; // mantiene el badge EN VIVO y el logro de radio
+  currentId = null;
+  currentTrack = {
+    id: 'radio:' + st.id, title: st.name, artist: stationSub(st),
+    album: '', duration: null, format: null, live: true,
+  };
+  queue = [];
+  queuePos = -1;
+  try { localStorage.setItem(LS.radio, '1'); } catch { /* sin almacenamiento */ }
+  const msg = $('radioMsg');
+  if (msg) msg.textContent = '';
+  audio.src = st.url;
+  try {
+    await audio.play();
+  } catch {
+    if (msg) msg.textContent = 'No se pudo reproducir esta estación. Probá con otra.';
+  }
+  updatePlayerUI();
+  if (currentView === 'radio') renderRadio();
 }
 
 /* ---------- Amigos (demo) ---------- */
@@ -1298,6 +1372,9 @@ function updatePlayerUI() {
   const fmtBadge = $('barFormat');
   if (t && t.format) { fmtBadge.textContent = String(t.format).toUpperCase(); fmtBadge.classList.remove('hidden'); }
   else fmtBadge.classList.add('hidden');
+  // En vivo no hay seek: el stream no tiene duración ni posición.
+  $('barSeek').disabled = !!(t && t.live);
+  $('fullSeek').disabled = !!(t && t.live);
   $('liveBadge').classList.toggle('hidden', !radioGenre);
   $('barShuffle').classList.toggle('active-toggle', shuffle);
   $('fullShuffle').classList.toggle('active-toggle', shuffle);
@@ -1324,7 +1401,7 @@ function renderFullPlayer() {
   const fb = $('fullFormat');
   if (t && t.format) { fb.textContent = String(t.format).toUpperCase(); fb.classList.remove('hidden'); }
   else fb.classList.add('hidden');
-  $('fullDuration').textContent = t ? fmt(t.duration) : '';
+  $('fullDuration').textContent = t ? (t.live ? 'EN VIVO' : fmt(t.duration)) : '';
 }
 function renderQueue() {
   const ul = $('queueList');
@@ -1369,8 +1446,9 @@ async function playTrack(id, opts) {
     queue = tracks.map((x) => String(x.id));
   }
   queuePos = queue.indexOf(String(id));
-  // Sin radio explícito, se sale del modo radio (el avance automático lo pasa siempre).
-  radioGenre = (o.radio !== undefined) ? o.radio : null;
+  // Al reproducir una canción de la biblioteca se sale del modo radio en vivo.
+  liveStation = null;
+  radioGenre = null;
   currentId = t.id;
   currentTrack = t;
   const offlineUrl = await cachedObjectUrl(t.id);
@@ -1396,20 +1474,16 @@ function nextTrack(auto) {
   }
   if (nextPos >= queue.length) {
     if (repeatMode === 1) nextPos = 0;
-    else if (radioGenre) {
-      const list = stationTracks(radioGenre);
-      const ordered = seededShuffle(list, hashStr('radio-' + radioGenre + '-' + Date.now()));
-      queue = ordered.map((x) => String(x.id));
-      nextPos = 0;
-    } else return;
+    else return;
   }
-  playTrack(queue[nextPos], { radio: radioGenre });
+  playTrack(queue[nextPos]);
 }
 function prevTrack() {
+  if (liveStation) { audio.play().catch(() => {}); return; } // en vivo no hay anterior
   if (audio.currentTime > 3) { audio.currentTime = 0; return; }
   if (!queue.length) return;
   const prevPos = queuePos <= 0 ? (repeatMode === 1 ? queue.length - 1 : 0) : queuePos - 1;
-  playTrack(queue[prevPos], { radio: radioGenre });
+  playTrack(queue[prevPos]);
 }
 function togglePlay() {
   if (!audio.src && queue.length) { playTrack(queue[0], {}); return; }
@@ -1451,6 +1525,12 @@ async function updateDownloadUI() {
     if (note) note.textContent = '';
     return;
   }
+  if (currentTrack.live) {
+    if (label) label.textContent = 'Descargar (no disponible en radio en vivo)';
+    if (barBtn) barBtn.disabled = true;
+    if (note) note.textContent = 'La radio en vivo no se puede descargar: es un stream en directo.';
+    return;
+  }
   const done = await isDownloaded(currentTrack.id);
   if (label) label.textContent = done ? 'Descargado' : 'Descargar';
   if (barBtn) barBtn.classList.toggle('faved', done);
@@ -1460,7 +1540,7 @@ async function updateDownloadUI() {
 }
 async function toggleDownload() {
   const t = currentTrack;
-  if (!t || !('caches' in window)) return;
+  if (!t || t.live || !('caches' in window)) return; // la radio en vivo no se descarga
   const label = $('fullDownloadLabel');
   try {
     const cache = await caches.open(OFFLINE_CACHE);
@@ -1536,17 +1616,34 @@ bindSeek($('barSeek'));
 bindSeek($('fullSeek'));
 $('queueList').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-id]');
-  if (li) playTrack(li.dataset.id, { radio: radioGenre });
+  if (li) playTrack(li.dataset.id);
 });
 
 audio.addEventListener('play', setPlayIcons);
 audio.addEventListener('pause', setPlayIcons);
 audio.addEventListener('ended', () => nextTrack(true));
+// Si se cae el stream en vivo, avisar y dejar probar otra estación.
+audio.addEventListener('error', () => {
+  if (!liveStation) return;
+  const msg = $('radioMsg');
+  if (msg) msg.textContent = 'No se pudo reproducir esta estación (se cayó el stream). Probá con otra.';
+  setPlayIcons();
+});
 audio.addEventListener('loadedmetadata', () => {
+  if (liveStation) {
+    $('barDur').textContent = 'EN VIVO';
+    $('fullDur').textContent = 'EN VIVO';
+    return;
+  }
   $('barDur').textContent = fmt(audio.duration);
   $('fullDur').textContent = fmt(audio.duration);
 });
 audio.addEventListener('timeupdate', () => {
+  if (liveStation) {
+    $('barCur').textContent = 'EN VIVO';
+    $('fullCur').textContent = 'EN VIVO';
+    return;
+  }
   const pct = audio.duration ? (audio.currentTime / audio.duration) * 100 : 0;
   $('barSeek').value = pct;
   $('fullSeek').value = pct;
@@ -1726,6 +1823,7 @@ $('logoutBtn').addEventListener('click', async () => {
   queue = [];
   queuePos = -1;
   radioGenre = null;
+  liveStation = null;
   await api('/logout', { method: 'POST' }).catch(() => {});
   showLogin();
 });

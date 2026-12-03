@@ -7,7 +7,7 @@
 <title>MusicS</title>
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/style.css?v=3">
+<link rel="stylesheet" href="/style.css?v=4">
 </head>
 <body>
 
@@ -316,8 +316,34 @@
     <!-- RADIO -->
     <section id="screen-radio" class="view hidden">
       <h2>Radio en vivo</h2>
-      <p class="muted">Colas continuas armadas con tu biblioteca real, por género.</p>
+      <p class="muted">Estaciones reales de todo el mundo, con sonido en directo. Necesitan internet en el dispositivo; si una estación no suena, probá con otra.</p>
+      <form id="radioSearchForm" class="inline-form">
+        <input id="radioSearchName" type="search" placeholder="Nombre de la estación" aria-label="Nombre de la estación">
+        <input id="radioSearchCountry" placeholder="País (ej. Mexico)" aria-label="País">
+        <select id="radioSearchTag" aria-label="Género">
+          <option value="">Todos los géneros</option>
+          <option value="rock">Rock</option>
+          <option value="pop">Pop</option>
+          <option value="cumbia">Cumbia</option>
+          <option value="ranchera">Ranchera</option>
+          <option value="regional mexican">Regional mexicano</option>
+          <option value="electronic">Electrónica</option>
+          <option value="jazz">Jazz</option>
+          <option value="classical">Clásica</option>
+          <option value="news">Noticias</option>
+          <option value="sports">Deportes</option>
+          <option value="talk">Charlas</option>
+        </select>
+        <button type="submit">Buscar</button>
+      </form>
+      <p id="radioMsg" class="err" role="alert"></p>
+      <button id="radioClearSearchBtn" class="ghost hidden" type="button">Ver las destacadas</button>
+      <h3 id="radioTopTitle">Más escuchadas</h3>
       <div id="stationGrid" class="cards"></div>
+      <div id="radioMexicoSection">
+        <h3>De México</h3>
+        <div id="mexicoGrid" class="cards"></div>
+      </div>
       <p id="radioNow" class="muted"></p>
     </section>
 
@@ -396,6 +422,6 @@
   <audio id="audio" preload="metadata"></audio>
 </div>
 
-<script src="/app.js?v=3"></script>
+<script src="/app.js?v=4"></script>
 </body>
 </html>

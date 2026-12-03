@@ -18,6 +18,7 @@ import {
 } from './requests.js';
 import { getLyricsJobStatus, startLyricsJob } from './lyrics.js';
 import { mimeTypeForFile } from './formats.js';
+import { searchStations, topStations } from './radio.js';
 import {
   addToQueue,
   advanceQueue,
@@ -203,6 +204,29 @@ app.post('/api/logout', async (req, reply) => {
 });
 
 app.get('/api/me', { preHandler: requireAuth }, async (req) => req.user);
+
+// ---------- Radio en vivo real (Radio Browser, ver server/src/radio.js) ----------
+// El servidor hace de proxy con caché de 10 minutos: el frontend nunca
+// llama directo a Radio Browser. El audio se reproduce directo desde la
+// URL del stream, sin transcodificar y sin pasar por el servidor.
+app.get('/api/radio/top', { preHandler: requireAuth }, async (req, reply) => {
+  try {
+    return { stations: await topStations(req.query?.limit) };
+  } catch (err) {
+    return reply.code(err.statusCode || 502).send({ error: err.message || 'no se pudo cargar la radio' });
+  }
+});
+
+// Búsqueda de estaciones: ?name=&country=&tag=&limit= (al menos un filtro).
+// 400 si no viene ningún filtro; 502 si Radio Browser no responde.
+app.get('/api/radio/stations', { preHandler: requireAuth }, async (req, reply) => {
+  const { name, country, tag, limit } = req.query || {};
+  try {
+    return { stations: await searchStations({ name, country, tag, limit }) };
+  } catch (err) {
+    return reply.code(err.statusCode || 502).send({ error: err.message || 'no se pudo buscar estaciones' });
+  }
+});
 
 // ---------- Salas de karaoke para fiestas (ver server/src/rooms.js) ----------
 // Estado solo en memoria: se pierde si el servidor reinicia. Sin

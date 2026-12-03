@@ -20,8 +20,10 @@
 // - spotdl descarga el audio desde YouTube Music, no desde Spotify: la
 //   URL de Spotify solo aporta los metadatos. Sin Deno, algunas
 //   descargas pueden fallar (ver README).
-// - La carpeta de música tiene que ser escribible: en Docker, el volumen
-//   ./music no puede estar montado :ro o la descarga falla con EACCES.
+// - La carpeta de música tiene que ser escribible por el usuario del
+//   contenedor (UID 10001): si pertenece a otro usuario o no tiene
+//   permiso de escritura, la descarga falla con EACCES (ver README,
+//   "Permisos de las carpetas data y music").
 
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -234,7 +236,7 @@ async function downloadItem(item, musicDir, run, ytDlp) {
     await fs.mkdir(albumDir, { recursive: true });
   } catch (err) {
     if (err.code === 'EACCES' || err.code === 'EROFS') {
-      throw fail(500, 'no se puede escribir en la carpeta de música (en Docker, el volumen ./music no debe estar montado :ro)');
+      throw fail(500, 'no se puede escribir en la carpeta de música: revisá los permisos de la carpeta music (el usuario del contenedor, UID 10001, tiene que poder escribir ahí; ver README, “Permisos de las carpetas data y music”)');
     }
     throw err;
   }
@@ -430,7 +432,7 @@ async function moveStagedFile(stagedPath, stagingDir, musicDir, parseFile) {
     await fs.mkdir(albumDir, { recursive: true });
   } catch (err) {
     if (err.code === 'EACCES' || err.code === 'EROFS') {
-      throw fail(500, 'no se puede escribir en la carpeta de música (en Docker, el volumen ./music no debe estar montado :ro)');
+      throw fail(500, 'no se puede escribir en la carpeta de música: revisá los permisos de la carpeta music (el usuario del contenedor, UID 10001, tiene que poder escribir ahí; ver README, “Permisos de las carpetas data y music”)');
     }
     throw err;
   }

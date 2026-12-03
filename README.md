@@ -27,7 +27,7 @@ La app web tiene 14 pantallas con el estilo oscuro de Deezer (fondo
 6. **Reproductor** — controles, cola, aleatorio, repetición y ecualizador.
 7. **Favoritos e historial** — canciones marcadas y lo último escuchado.
 8. **Descubrir** — explorar la biblioteca por artista, álbum y género.
-9. **Radio en vivo** — emisoras generadas a partir de la biblioteca.
+9. **Radio en vivo** — estaciones reales de todo el mundo (Radio Browser, ver abajo).
 10. **Amigos** — actividad de amigos y qué están escuchando.
 11. **Tu año en MusicS** — resumen anual de escucha.
 12. **Perfil** — datos de la cuenta y vencimiento.
@@ -55,7 +55,7 @@ La app web tiene 14 pantallas con el estilo oscuro de Deezer (fondo
 | Playlists | Local (localStorage del navegador) |
 | Favoritos e historial | Local (localStorage del navegador) |
 | Amigos | Demo: amigos de ejemplo, sin backend social |
-| Radio en vivo | Demo: colas generadas desde la biblioteca real |
+| Radio en vivo | Real (servidor, proxy a Radio Browser; necesita internet) |
 | Selector de dispositivo | Solo informativo |
 | Ecualizador | Solo visual |
 
@@ -123,7 +123,8 @@ El panel de administración está en http://localhost:8081.
 
 > El contenedor del servidor corre como usuario sin privilegios (UID 10001).
 > Si `./data` o `./music` ya existen con otro dueño, dales permiso a ese
-> usuario, por ejemplo: `sudo chown -R 10001:10001 data music`.
+> usuario. El script `scripts/fix-permissions.sh` aplica los permisos
+> correctos a las dos carpetas (ver "Permisos de las carpetas data y music").
 >
 > Si el escaneo de biblioteca falla con el error
 > `attempt to write a readonly database`, es este mismo problema: el
@@ -133,6 +134,31 @@ El panel de administración está en http://localhost:8081.
 > ```bash
 > docker compose down && sudo chown -R 10001:10001 data && docker compose up -d --build
 > ```
+
+## Permisos de las carpetas data y music
+
+El servidor corre como UID 10001 dentro del contenedor, así que las dos
+carpetas tienen que permitirle escribir:
+
+- `./data` (la base `app.db`): tiene que pertenecerle
+  (`sudo chown -R 10001:10001 data`). Sin eso, el escaneo falla con
+  `attempt to write a readonly database`.
+- `./music` (la biblioteca): también tiene que permitirle escribir,
+  porque ahí se guardan las descargas y los archivos `.lrc` de las
+  letras. Si la carpeta es del usuario del host (por ejemplo UID 1000
+  con permisos 755), el contenedor no puede escribir aunque el volumen
+  no esté montado `:ro`: las descargas fallan con "no se puede escribir
+  en la carpeta de música". Alcanza con darle escritura a todos
+  (`chmod -R a+rwX music`) o con cambiarle el dueño
+  (`sudo chown -R 10001:10001 music`).
+
+El script `scripts/fix-permissions.sh` aplica las dos cosas (chown de
+`data` con sudo, chmod de `music`):
+
+```bash
+bash scripts/fix-permissions.sh
+docker compose up -d --build
+```
 
 ## Variables de entorno
 
@@ -328,6 +354,40 @@ descarga directo. Es el mismo motivo por el que la descarga por URL
   está pendiente; la marca rechazada y no se descarga nada. 404 si no
   existe, 409 si ya fue decidida.
 
+## Radio en vivo (estaciones reales)
+
+La vista **Radio en vivo** muestra estaciones reales de todo el mundo
+usando la API gratuita de Radio Browser (https://www.radio-browser.info,
+sin clave). Al entrar se ven las más escuchadas y una sección de México,
+y se puede buscar por nombre, país y género. Tocando una estación suena
+su stream en directo en el reproductor, con el badge EN VIVO.
+
+- El audio va directo desde la URL del stream al dispositivo, sin pasar
+  por el servidor y sin transcodificar. Por eso **la radio necesita
+  internet en el dispositivo** donde se escucha, aunque la música de la
+  biblioteca sea local.
+- Es un stream en vivo: no tiene seek (no se puede adelantar ni
+  retroceder), no se puede descargar para escuchar sin conexión y no
+  tiene cola: cuando se corta, no avanza sola a otra estación.
+- **Algunas estaciones pueden caerse**: son streams de terceros y a
+  veces se caen o dejan de responder. Si una no suena, la app muestra
+  un mensaje y deja probar otra.
+- Los invitados de una sala de karaoke no reproducen radio en su
+  dispositivo (igual que con la biblioteca: la música suena en el
+  equipo del anfitrión).
+
+### Endpoints
+
+El servidor hace de proxy con caché en memoria de 10 minutos: el
+frontend nunca llama directo a Radio Browser.
+
+- `GET /api/radio/top?limit=` (con sesión): las estaciones más votadas.
+  `limit` entre 1 y 50, por defecto 24.
+- `GET /api/radio/stations?name=&country=&tag=&limit=` (con sesión):
+  búsqueda por nombre, país y/o género. Al menos un filtro es
+  obligatorio (400 si no viene ninguno). 502 si Radio Browser no
+  responde.
+
 ## Descargar música desde YouTube o Spotify
 
 Desde el panel de administración (http://localhost:8081), sección
@@ -365,12 +425,13 @@ Límites:
 - Si la herramienta no está instalada en el servidor, responde 503
   (ver abajo).
 
-> **La carpeta de música tiene que ser escribible.** En
-> `docker-compose.yml` el volumen tiene que estar montado sin `:ro`
-> (es decir, `./music:/music`): con el montaje de solo lectura la
-> descarga falla. El servidor corre como UID 10001, así que la carpeta
-> `./music` tiene que pertenecerle
-> (`sudo chown -R 10001:10001 music`).
+> **La carpeta de música tiene que ser escribible por el usuario del
+> contenedor (UID 10001).** No alcanza con que el volumen no esté
+> montado `:ro`: si `./music` pertenece al usuario del host, el
+> contenedor no puede escribir ahí y la descarga falla con "no se puede
+> escribir en la carpeta de música". Arreglo: `bash
+> scripts/fix-permissions.sh` (ver "Permisos de las carpetas data y
+> music").
 
 > **Nota legal:** descargar contenido con derechos desde YouTube o
 > Spotify puede violar sus términos de servicio. Esta función es para
