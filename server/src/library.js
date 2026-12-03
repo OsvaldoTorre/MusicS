@@ -2,15 +2,16 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseFile } from 'music-metadata';
 import { db } from './db.js';
+import { isSupportedAudioFile } from './formats.js';
 
 const MUSIC_DIR = process.env.MUSIC_DIR || '/music';
 
-async function walk(dir) {
+export async function collectAudioFiles(dir) {
   const out = [];
   for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...(await walk(full)));
-    else if (entry.name.toLowerCase().endsWith('.mp3')) out.push(full);
+    if (entry.isDirectory()) out.push(...(await collectAudioFiles(full)));
+    else if (isSupportedAudioFile(entry.name)) out.push(full);
   }
   return out;
 }
@@ -18,7 +19,7 @@ async function walk(dir) {
 export async function scanLibrary() {
   let files;
   try {
-    files = await walk(MUSIC_DIR);
+    files = await collectAudioFiles(MUSIC_DIR);
   } catch (err) {
     console.error('No se pudo leer la carpeta de música', MUSIC_DIR, err.message);
     return 0;

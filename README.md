@@ -1,21 +1,23 @@
 # MusicS
 
 Reproductor de música autohospedado (estilo Deezer), con cuentas con
-vencimiento, biblioteca de MP3 y streaming.
+vencimiento, biblioteca de MP3, FLAC, Opus, OGG, M4A y AAC, y streaming
+directo (sin transcodificar).
 
 - App de música: puerto 8080
 - Panel de administración: puerto 8081
 - API: puerto 3000
 
-La app escanea los MP3 de una carpeta, los sirve por streaming con login
-y permite crear cuentas con fecha de vencimiento desde el panel de
-administración. Solo se soporta MP3.
+La app escanea los archivos de audio de una carpeta, los sirve por
+streaming con login y permite crear cuentas con fecha de vencimiento desde
+el panel de administración. Formatos soportados: MP3, FLAC, Opus, OGG
+Vorbis, M4A y AAC, siempre en streaming directo, sin transcodificar.
 
 ## Requisitos
 
 - Docker y Docker Compose (recomendado), o Node.js 22+ para correr el
   servidor directamente.
-- Una carpeta con archivos MP3.
+- Una carpeta con archivos de audio (MP3, FLAC, Opus, OGG, M4A o AAC).
 
 ## Instalación (Docker)
 
@@ -23,7 +25,7 @@ administración. Solo se soporta MP3.
 cp .env.example .env
 # Editá .env: poné ADMIN_USER y una ADMIN_PASSWORD larga y única.
 mkdir -p music data
-# Copiá tus MP3 a ./music
+# Copiá tus archivos de audio a ./music
 docker compose up -d --build
 ```
 
@@ -42,12 +44,12 @@ El panel de administración está en http://localhost:8081.
 | `ADMIN_PASSWORD` | Contraseña del administrador inicial (mínimo 8 caracteres). |
 | `PORT` | Puerto de la API (por defecto `3000`). |
 | `DATA_DIR` | Carpeta de la base de datos `app.db` (por defecto `./data`). |
-| `MUSIC_DIR` | Carpeta con los MP3, montada de solo lectura (por defecto `./music`). |
+| `MUSIC_DIR` | Carpeta con los archivos de audio, montada de solo lectura (por defecto `./music`). |
 | `COOKIE_SECURE` | `true` solo si la app se sirve por HTTPS (ver "Seguridad"). |
 
 ## Agregar música
 
-Copiá los MP3 a la carpeta `MUSIC_DIR` y presioná **Escanear biblioteca**
+Copiá los archivos de audio a la carpeta `MUSIC_DIR` y presioná **Escanear biblioteca**
 en el panel de administración (o reiniciá el servidor: escanea al arrancar).
 El escaneo agrega las canciones nuevas, actualiza sus metadatos y elimina
 de la base las que ya no están en disco.
