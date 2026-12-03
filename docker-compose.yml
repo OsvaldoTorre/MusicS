@@ -9,6 +9,8 @@ services:
     environment:
       - ADMIN_USER=${ADMIN_USER}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD}
+      # Poner COOKIE_SECURE=true solo si la app se sirve por HTTPS (ver README).
+      - COOKIE_SECURE=${COOKIE_SECURE:-false}
     restart: unless-stopped
 
   web:

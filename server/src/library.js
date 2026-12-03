@@ -16,7 +16,13 @@ async function walk(dir) {
 }
 
 export async function scanLibrary() {
-  const files = await walk(MUSIC_DIR);
+  let files;
+  try {
+    files = await walk(MUSIC_DIR);
+  } catch (err) {
+    console.error('No se pudo leer la carpeta de música', MUSIC_DIR, err.message);
+    return 0;
+  }
   const upsert = db.prepare(`
     INSERT INTO tracks (path, title, artist, album, duration, lyrics)
     VALUES (@path, @title, @artist, @album, @duration, @lyrics)
@@ -42,5 +48,19 @@ export async function scanLibrary() {
       console.error('Error leyendo', file, err.message);
     }
   }
+
+  // Borra de la base las canciones cuyo archivo ya no está en disco,
+  // para que no queden entradas rotas en la biblioteca.
+  const seen = new Set(files);
+  const remove = db.prepare('DELETE FROM tracks WHERE id = ?');
+  let removed = 0;
+  for (const track of db.prepare('SELECT id, path FROM tracks').all()) {
+    if (!seen.has(track.path)) {
+      remove.run(track.id);
+      removed++;
+    }
+  }
+  if (removed > 0) console.info(`Biblioteca: ${removed} canciones eliminadas (archivo no encontrado)`);
+
   return count;
 }
