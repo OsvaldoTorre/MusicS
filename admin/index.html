@@ -67,26 +67,52 @@ function fecha(ts) {
 }
 
 function estado(u) {
-  if (!u.expires_at) return '<span class="activa">Activa</span>';
-  return u.expires_at < Date.now()
-    ? '<span class="vencida">Vencida</span>'
-    : '<span class="activa">Activa</span>';
+  const s = document.createElement('span');
+  if (!u.expires_at || u.expires_at >= Date.now()) {
+    s.className = 'activa';
+    s.textContent = 'Activa';
+  } else {
+    s.className = 'vencida';
+    s.textContent = 'Vencida';
+  }
+  return s;
+}
+
+function boton(texto, clase, fn) {
+  const b = document.createElement('button');
+  if (clase) b.className = clase;
+  b.textContent = texto;
+  b.addEventListener('click', fn);
+  return b;
 }
 
 async function cargar() {
   const users = await api('/admin/users');
-  $('rows').innerHTML = users.map((u) => `
-    <tr>
-      <td>${u.username}</td>
-      <td>${u.role}</td>
-      <td>${fecha(u.expires_at)}</td>
-      <td>${estado(u)}</td>
-      <td>${u.role === 'admin' ? '' : `
-        <button onclick="extender(${u.id}, 30)">+30 días</button>
-        <button class="ghost" onclick="vencer(${u.id})">Dar de baja</button>
-        <button class="danger" onclick="borrar(${u.id}, '${u.username}')">Eliminar</button>`}
-      </td>
-    </tr>`).join('');
+  const rows = $('rows');
+  rows.textContent = '';
+  for (const u of users) {
+    const tr = document.createElement('tr');
+    // Todo se inserta con textContent / createElement, nunca con innerHTML:
+    // un nombre de usuario con HTML ya no puede ejecutar código en el panel.
+    const tdUser = document.createElement('td');
+    tdUser.textContent = u.username;
+    const tdRole = document.createElement('td');
+    tdRole.textContent = u.role;
+    const tdFecha = document.createElement('td');
+    tdFecha.textContent = fecha(u.expires_at);
+    const tdEstado = document.createElement('td');
+    tdEstado.append(estado(u));
+    const tdAcc = document.createElement('td');
+    if (u.role !== 'admin') {
+      tdAcc.append(
+        boton('+30 días', '', () => extender(u.id, 30)),
+        boton('Dar de baja', 'ghost', () => vencer(u.id)),
+        boton('Eliminar', 'danger', () => borrar(u.id, u.username)),
+      );
+    }
+    tr.append(tdUser, tdRole, tdFecha, tdEstado, tdAcc);
+    rows.append(tr);
+  }
 }
 
 async function accion(fn, ok) {
