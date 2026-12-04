@@ -7,7 +7,7 @@
 <title>MusicS</title>
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/style.css?v=5">
+<link rel="stylesheet" href="/style.css?v=6">
 </head>
 <body>
 
@@ -286,6 +286,11 @@
       <h3>Cola</h3>
       <p class="muted">Tocá una canción de la cola para saltar a ella.</p>
       <ul id="queueList" class="track-list"></ul>
+      <div class="lyrics-head">
+        <h3>Letra</h3>
+        <button id="playerKaraokeBtn" type="button" class="ghost"><span class="ic" data-icon="mic"></span> Karaoke</button>
+      </div>
+      <div id="playerLyricsBox" class="lyrics"></div>
     </section>
 
     <!-- FAVORITOS E HISTORIAL -->
@@ -432,6 +437,6 @@
   <audio id="audio" preload="metadata"></audio>
 </div>
 
-<script src="/app.js?v=5"></script>
+<script src="/app.js?v=6"></script>
 </body>
 </html>

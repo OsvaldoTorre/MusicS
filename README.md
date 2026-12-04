@@ -24,7 +24,9 @@ La app web tiene 14 pantallas con el estilo oscuro de Deezer (fondo
 4. **Playlists** — crear y gestionar listas propias.
 5. **Karaoke** — letras sincronizadas (LRC) con resaltado línea por línea,
     modo Dúo y salas de fiesta con cola e invitados (ver abajo).
-6. **Reproductor** — controles, cola, aleatorio, repetición y ecualizador.
+6. **Reproductor** — controles, cola, aleatorio, repetición, ecualizador y
+    letra sincronizada estilo Spotify (tocar una línea salta a ese momento),
+    con botón para pasar a Karaoke con la canción actual.
 7. **Favoritos e historial** — canciones marcadas y lo último escuchado.
 8. **Descubrir** — explorar la biblioteca por artista, álbum y género.
 9. **Radio en vivo** — estaciones reales de todo el mundo (Radio Browser, ver abajo).

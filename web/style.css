@@ -171,6 +171,12 @@ button .ic { pointer-events: none; }
 .lyrics .line.duo-you .who { color: var(--accent); }
 .lyrics .line.duo-partner .who { color: var(--pink); }
 .lyrics .line.duo-together .who { color: var(--green); }
+
+/* Letra en el Reproductor (misma caja que en Karaoke) */
+.lyrics-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 20px; }
+.lyrics-head h3 { margin: 0; }
+#playerLyricsBox .line.seekable { cursor: pointer; }
+#playerLyricsBox .line.seekable:hover { color: var(--text); }
 .turn { font-size: 18px; font-weight: 700; padding: 10px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
 .turn.you { color: var(--accent); }
 .turn.partner { color: var(--pink); }

@@ -198,7 +198,7 @@ let myRequests = []; // mis solicitudes de descarga (GET /api/download-requests)
 let openPlaylistId = null;
 let currentArtist = '';
 let openRelease = null; // lanzamiento abierto en la vista de artista
-let lyricsState = { lines: [], timed: false, trackId: null, activeIdx: -1 };
+let lyricsState = { lines: [], timed: false, trackId: null, activeIdx: -1, loading: false };
 let sleepTimerId = null;
 let sleepIntervalId = null;
 let sleepUntil = null;
@@ -733,57 +733,99 @@ function duoAssignment(idx, text) {
   return { who: $('duoPartner').value, cls: 'duo-partner', key: 'partner' };
 }
 async function loadLyrics(track) {
-  lyricsState = { lines: [], timed: false, trackId: track ? track.id : null, activeIdx: -1 };
+  lyricsState = { lines: [], timed: false, trackId: track ? track.id : null, activeIdx: -1, loading: true };
   const box = $('lyricsBox');
+  const pbox = $('playerLyricsBox');
   if (!track) {
+    lyricsState.loading = false;
     $('karaokeTrack').textContent = 'Elegí una canción para ver su letra.';
     box.innerHTML = '<p class="muted">Sin canción en reproducción.</p>';
+    renderPlayerLyrics();
     $('duoTurn').classList.add('hidden');
     return;
   }
   $('karaokeTrack').textContent = track.title + ' — ' + (track.artist || 'Artista desconocido');
   box.innerHTML = '<p class="muted">Cargando letra…</p>';
+  if (pbox) pbox.innerHTML = '<p class="muted">Cargando letra…</p>';
   try {
     const detail = await api('/tracks/' + encodeURIComponent(String(track.id)));
     const parsed = parseLyrics(detail.lyrics);
     lyricsState.lines = parsed.lines;
     lyricsState.timed = parsed.timed;
+    lyricsState.loading = false;
     renderLyrics();
+    renderPlayerLyrics();
   } catch {
+    lyricsState.loading = false;
     box.innerHTML = '<p class="muted">No se pudo cargar la letra.</p>';
+    if (pbox) pbox.innerHTML = '<p class="muted">No se pudo cargar la letra.</p>';
   }
 }
-function renderLyrics() {
-  const box = $('lyricsBox');
-  const duo = $('duoToggle').checked;
+// Renderiza las líneas de lyricsState en una caja de letra. opts.duo
+// agrega las etiquetas de Dúo (solo Karaoke); opts.seekable marca las
+// líneas con tiempo para tocar y saltar (solo Reproductor). La letra es
+// la misma en ambas cajas: Karaoke y Reproductor comparten lyricsState.
+function renderLyricsInto(box, opts) {
+  if (!box) return;
+  const o = opts || {};
   if (!lyricsState.lines.length) {
-    box.innerHTML = '<p>Esta canción no tiene letra disponible.</p>';
-    $('duoTurn').classList.add('hidden');
+    box.innerHTML = '<p>' + (lyricsState.loading ? 'Cargando letra…' : 'Sin letra disponible para esta canción.') + '</p>';
     return;
   }
+  const duo = !!o.duo && $('duoToggle').checked;
   box.innerHTML = lyricsState.lines.map((l, i) => {
     const a = duo ? duoAssignment(i, l.text) : null;
-    return '<div class="line' + (a ? ' ' + a.cls : '') + '" data-idx="' + i + '">' +
+    const seek = o.seekable && l.t != null ? ' data-t="' + l.t + '"' : '';
+    return '<div class="line' + (a ? ' ' + a.cls : '') + (seek ? ' seekable' : '') + '" data-idx="' + i + '"' + seek + '>' +
       (a ? '<span class="who">' + esc(a.who) + '</span>' : '') +
       '<span>' + esc(l.text || '…') + '</span></div>';
   }).join('');
-  if (!lyricsState.timed || !duo) $('duoTurn').classList.add('hidden');
+  // Si ya había una línea activa (p. ej. al cambiar de vista), que la
+  // caja recién renderizada la muestre resaltada sin esperar al próximo
+  // timeupdate.
+  if (lyricsState.activeIdx >= 0) {
+    box.querySelectorAll('.line').forEach((el) => {
+      el.classList.toggle('active', Number(el.dataset.idx) === lyricsState.activeIdx);
+    });
+  }
+}
+function renderLyrics() {
+  renderLyricsInto($('lyricsBox'), { duo: true });
+  if (!lyricsState.timed || !$('duoToggle').checked) $('duoTurn').classList.add('hidden');
   lyricsState.activeIdx = -1;
 }
-function updateKaraokeHighlight() {
-  if (!lyricsState.timed || !lyricsState.lines.length || currentView !== 'karaoke') return;
+// Letra en el Reproductor: misma letra sincronizada que en Karaoke,
+// sin etiquetas de Dúo. Sin canción, invita a elegir una.
+function renderPlayerLyrics() {
+  const box = $('playerLyricsBox');
+  if (!box) return;
+  if (!currentTrack) {
+    box.innerHTML = '<p class="muted">Elegí una canción para ver su letra.</p>';
+    return;
+  }
+  renderLyricsInto(box, { seekable: true });
+}
+function highlightLyricsBox(box, idx, visible) {
+  if (!box || !visible) return;
+  box.querySelectorAll('.line').forEach((el) => {
+    el.classList.toggle('active', Number(el.dataset.idx) === idx);
+  });
+  const active = box.querySelector('.line.active');
+  if (active) active.scrollIntoView({ block: 'center' });
+}
+// Resalta la línea actual en cada caja de letra visible (Karaoke y
+// Reproductor): la línea sigue a la reproducción en ambas.
+function updateLyricsHighlight() {
+  if (!lyricsState.timed || !lyricsState.lines.length) return;
   const now = audio.currentTime || 0;
   let idx = -1;
   lyricsState.lines.forEach((l, i) => { if (l.t != null && l.t <= now) idx = i; });
   if (idx === lyricsState.activeIdx) return;
   lyricsState.activeIdx = idx;
-  document.querySelectorAll('#lyricsBox .line').forEach((el) => {
-    el.classList.toggle('active', Number(el.dataset.idx) === idx);
-  });
-  const active = document.querySelector('#lyricsBox .line.active');
-  if (active) active.scrollIntoView({ block: 'center' });
+  highlightLyricsBox($('lyricsBox'), idx, currentView === 'karaoke');
+  highlightLyricsBox($('playerLyricsBox'), idx, currentView === 'reproductor');
   const turn = $('duoTurn');
-  if ($('duoToggle').checked && idx >= 0) {
+  if (currentView === 'karaoke' && $('duoToggle').checked && idx >= 0) {
     const a = duoAssignment(idx, lyricsState.lines[idx].text);
     turn.textContent = 'Turno: ' + a.who;
     turn.classList.remove('hidden', 'you', 'partner', 'together');
@@ -1441,6 +1483,9 @@ function renderFullPlayer() {
   if (t && t.format) { fb.textContent = String(t.format).toUpperCase(); fb.classList.remove('hidden'); }
   else fb.classList.add('hidden');
   $('fullDuration').textContent = t ? (t.live ? 'EN VIVO' : fmt(t.duration)) : '';
+  // Letra y botón de karaoke: sin canción no hay a dónde ir a cantar.
+  $('playerKaraokeBtn').classList.toggle('hidden', !t);
+  renderPlayerLyrics();
 }
 function renderQueue() {
   const ul = $('queueList');
@@ -1658,6 +1703,23 @@ $('queueList').addEventListener('click', (e) => {
   if (li) playTrack(li.dataset.id);
 });
 
+/* ---------- Reproductor: letra y karaoke ---------- */
+// Tocar una línea con tiempo salta a ese momento de la canción (como
+// en Spotify); las letras planas no tienen tiempo y no se pueden tocar.
+$('playerLyricsBox').addEventListener('click', (e) => {
+  const line = e.target && e.target.closest ? e.target.closest('.line[data-t]') : null;
+  if (!line || !currentTrack) return;
+  const t = parseFloat(line.dataset.t);
+  if (Number.isNaN(t)) return;
+  audio.currentTime = t;
+  audio.play().catch(() => {});
+});
+// Pasar a karaoke con la canción actual: la vista Karaoke usa el mismo
+// lyricsState, así que muestra la misma letra sin volver a cargarla.
+$('playerKaraokeBtn').addEventListener('click', () => {
+  if (currentTrack) showView('karaoke');
+});
+
 audio.addEventListener('play', setPlayIcons);
 audio.addEventListener('pause', setPlayIcons);
 audio.addEventListener('ended', () => nextTrack(true));
@@ -1688,7 +1750,7 @@ audio.addEventListener('timeupdate', () => {
   $('fullSeek').value = pct;
   $('barCur').textContent = fmt(audio.currentTime);
   $('fullCur').textContent = fmt(audio.currentTime);
-  updateKaraokeHighlight();
+  updateLyricsHighlight();
 });
 
 /* ---------- Búsqueda: eventos ---------- */

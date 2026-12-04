@@ -1,4 +1,4 @@
-const CACHE = 'musics-shell-v5';
+const CACHE = 'musics-shell-v6';
 // La caché de descargas offline NO se borra nunca en activate:
 // la gestiona la app (botón Descargar) y debe sobrevivir a las
 // actualizaciones del service worker.
