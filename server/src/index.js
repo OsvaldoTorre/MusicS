@@ -8,7 +8,8 @@ import path from 'node:path';
 import { parseFile } from 'music-metadata';
 import { db } from './db.js';
 import { scanLibrary } from './library.js';
-import { validateYouTubeUrl, validateSpotifyUrl, downloadFromUrl } from './download.js';
+import { validateYouTubeUrl, validateSpotifyUrl, downloadFromUrl, detectTool } from './download.js';
+import { getDownloadJobStatus, startDownloadJob } from './jobs.js';
 import {
   approveAndExecuteDownloadRequest,
   createDownloadRequest,
@@ -354,10 +355,15 @@ app.get('/api/admin/lyrics/status', { preHandler: requireAdmin }, async () => ge
 
 // Admin: descargar música desde YouTube (yt-dlp) o Spotify (spotdl),
 // canción, álbum o playlist, como Opus 192 kbps a MUSIC_DIR/Artista/Álbum.
-// Puede tardar varios minutos. Body: { url, tool? } con tool 'yt-dlp' o
-// 'spotdl'; si no viene, se autodetecta por el host de la URL.
+// La descarga corre como trabajo en segundo plano (ver server/src/jobs.js):
+// el POST responde 202 de inmediato con el trabajo arrancado, sin
+// esperar a que termine (antes era síncrono y el nginx cortaba a los
+// 60 s con 504 mientras la descarga seguía). El progreso se consulta en
+// GET /api/admin/download/status. Body: { url, tool? } con tool 'yt-dlp'
+// o 'spotdl'; si no viene, se autodetecta por el host de la URL.
 // 400: URL/herramienta inválida o no coincidente · 409: ya hay una
-// descarga en curso · 503: herramienta no disponible en el servidor.
+// descarga en curso (el error trae el trabajo en curso en `job`) · 503:
+// herramienta no disponible en el servidor.
 app.post('/api/admin/download', { preHandler: requireAdmin }, async (req, reply) => {
   const { url, tool } = req.body || {};
   if (typeof url !== 'string' || (!validateYouTubeUrl(url) && !validateSpotifyUrl(url))) {
@@ -367,11 +373,33 @@ app.post('/api/admin/download', { preHandler: requireAdmin }, async (req, reply)
     return reply.code(400).send({ error: "tool debe ser 'yt-dlp' o 'spotdl'" });
   }
   try {
-    return await downloadFromUrl(url, tool);
+    const { job } = startDownloadJob({
+      kind: 'url',
+      label: url,
+      tool: tool || detectTool(url),
+      execute: ({ onProgress }) => downloadFromUrl(url, tool, { onProgress }),
+    });
+    return reply.code(202).send({ job });
   } catch (err) {
+    if (err.statusCode === 409) {
+      return reply.code(409).send({ error: err.message, job: err.job || getDownloadJobStatus() });
+    }
     return reply.code(err.statusCode || 500).send({ error: err.message || 'no se pudo descargar' });
   }
 });
+
+// Admin: estado del trabajo de descarga en curso (o del último
+// terminado): { status: 'idle'|'running'|'done'|'failed', total, done,
+// current, downloaded, tracks, error }. El panel admin lo consulta
+// cada 2 segundos mientras corre.
+app.get('/api/admin/download/status', { preHandler: requireAdmin }, async () => getDownloadJobStatus());
+
+// Estado del trabajo de descarga para cualquier usuario logueado (sin
+// admin): la app lo consulta cada 5 segundos y, cuando un trabajo pasa
+// a 'done', vuelve a pedir /api/tracks para que la canción nueva
+// aparezca en la biblioteca sin recargar la página. Sin el trabajo, la
+// descarga seguiría siendo invisible hasta recargar.
+app.get('/api/downloads/status', { preHandler: requireAuth }, async () => getDownloadJobStatus());
 
 // ---------- Solicitudes de descarga (ver server/src/requests.js) ----------
 // Un usuario busca una canción, no está en la biblioteca y pide que se
@@ -411,7 +439,9 @@ app.get('/api/admin/download-requests', { preHandler: requireAdmin }, async () =
   listAllDownloadRequests());
 
 // Admin: aprobar una solicitud pendiente y arrancar su descarga en
-// segundo plano. 404 si no existe, 409 si ya fue decidida.
+// segundo plano. 404 si no existe, 409 si ya fue decidida o si ya hay
+// una descarga en curso (en ese caso la solicitud sigue 'pending' y se
+// puede aprobar de nuevo cuando la otra termine).
 app.post('/api/admin/download-requests/:id/approve', { preHandler: requireAdmin }, async (req, reply) => {
   try {
     const { request, done } = approveAndExecuteDownloadRequest(Number(req.params.id));

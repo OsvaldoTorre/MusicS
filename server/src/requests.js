@@ -15,9 +15,15 @@
 // Las funciones aceptan `deps.db` (por defecto, la base de
 // server/src/db.js) y `deps.download` (por defecto, downloadByQuery):
 // así se prueban sin descargas reales, con un ejecutor falso inyectado.
+//
+// La descarga de una solicitud aprobada corre como trabajo en segundo
+// plano (ver server/src/jobs.js): si ya hay una descarga en curso, la
+// aprobación da 409 y la solicitud sigue 'pending' (no se pierde: el
+// admin la puede aprobar de nuevo cuando la otra termine).
 
 import { db as defaultDb } from './db.js';
 import { downloadByQuery } from './download.js';
+import { isDownloadBusy, getDownloadJobStatus, startDownloadJob } from './jobs.js';
 
 export const REQUEST_TOOLS = ['yt-dlp', 'spotdl'];
 export const REQUEST_STATUSES = ['pending', 'approved', 'rejected', 'done', 'failed'];
@@ -137,13 +143,25 @@ export function rejectDownloadRequest(id, deps = {}) {
 // escanea la biblioteca al terminar, así la canción aparece en la app.
 // No lanza si la descarga falla: el fallo queda registrado en la base
 // y se devuelve la solicitud actualizada. 404 si no existe.
+// Devuelve { request, downloaded, tracks }: la solicitud actualizada y
+// lo que se guardó (para el trabajo en segundo plano, ver jobs.js).
 export async function executeDownloadRequest(id, deps = {}) {
   const db = useDb(deps);
   const row = getDownloadRequest(id, deps);
   if (!row) throw fail(404, 'la solicitud no existe');
   const download = (deps && deps.download) || downloadByQuery;
+  let downloaded = [];
+  let tracks = null;
   try {
-    await download(row.query, row.tool, (deps && deps.downloadDeps) || {});
+    const result = await download(row.query, row.tool, (deps && deps.downloadDeps) || {});
+    downloaded = Array.isArray(result?.downloaded) ? result.downloaded : [];
+    tracks = typeof result?.tracks === 'number' ? result.tracks : null;
+    // Si la descarga "terminó" sin guardar ninguna canción (lo que le
+    // pasó a spotdl en el servidor: falló en silencio), la solicitud
+    // queda como fallida con un mensaje claro, no como lista vacía.
+    if (downloaded.length === 0) {
+      throw new Error('la descarga terminó pero no se guardó ninguna canción');
+    }
     db.prepare(`
       UPDATE download_requests SET status = 'done', error = NULL WHERE id = ?
     `).run(row.id);
@@ -152,16 +170,43 @@ export async function executeDownloadRequest(id, deps = {}) {
       UPDATE download_requests SET status = 'failed', error = ? WHERE id = ?
     `).run(String(err && err.message ? err.message : err).slice(0, 500), row.id);
   }
-  return getDownloadRequest(row.id, deps);
+  return { request: getDownloadRequest(row.id, deps), downloaded, tracks };
 }
 
-// Aprueba una solicitud pendiente y arranca su descarga en segundo
-// plano, sin esperar a que termine. Devuelve { request, done }: la
-// solicitud aprobada y una promesa que se resuelve con la solicitud
-// actualizada ('done' o 'failed') cuando la descarga termina. 404 si
-// no existe, 409 si ya fue decidida.
+// Aprueba una solicitud pendiente y arranca su descarga como trabajo
+// en segundo plano, sin esperar a que termine. Devuelve { request, job,
+// done }: la solicitud aprobada, el trabajo arrancado y una promesa que
+// se resuelve con el estado final del trabajo cuando la descarga
+// termina. 404 si no existe, 409 si ya fue decidida. Si ya hay una
+// descarga en curso, da 409 y la solicitud SIGUE 'pending' (no se
+// pierde ni se marca como fallida: el admin la puede aprobar de nuevo).
 export function approveAndExecuteDownloadRequest(id, deps = {}) {
+  if (isDownloadBusy()) {
+    // La solicitud sigue 'pending': no se pierde ni se marca como
+    // fallida, el admin la puede aprobar de nuevo cuando termine la
+    // descarga en curso.
+    const running = getDownloadJobStatus();
+    throw fail(
+      409,
+      `ya hay una descarga en curso: ${running.label || 'descarga'}; probá de nuevo cuando termine`,
+    );
+  }
   const request = approveDownloadRequest(id, deps);
-  const done = executeDownloadRequest(id, deps);
-  return { request, done };
+  const { job, done } = startDownloadJob({
+    kind: 'request',
+    label: request.query,
+    tool: request.tool,
+    requestId: request.id,
+    execute: async ({ onProgress }) => {
+      const { request: updated, downloaded, tracks } = await executeDownloadRequest(id, {
+        ...deps,
+        downloadDeps: { ...(deps.downloadDeps || {}), onProgress },
+      });
+      if (updated.status === 'failed') {
+        throw new Error(updated.error || 'la descarga falló');
+      }
+      return { downloaded, tracks };
+    },
+  });
+  return { request, job, done };
 }

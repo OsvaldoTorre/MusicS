@@ -14,7 +14,10 @@
 // canciones nuevas entren en el flujo de letras (lrclib).
 //
 // Limitaciones:
-// - Una sola descarga a la vez (segundo intento -> 409).
+// - Una sola descarga a la vez (segundo intento -> 409): el candado de
+//   este módulo lo protege cuando se llama directo, y el trabajo en
+//   segundo plano de server/src/jobs.js lo protege en el HTTP (ahí el
+//   POST responde 202 de inmediato y el estado se consulta por polling).
 // - Máximo 20 ítems por playlist.
 // - 10 minutos de timeout por ítem.
 // - yt-dlp de Debian bookworm es viejo (2023.03.04): si YouTube cambia
@@ -126,6 +129,18 @@ export async function findExistingDir(parentDir, name) {
     // Carpeta padre inexistente o ilegible: se crea después con el nombre dado.
   }
   return path.join(parentDir, name);
+}
+
+// Borra un directorio solo si quedó vacío (nunca borra con contenido):
+// es lo que deja limpia la biblioteca cuando una descarga falla después
+// de crear la carpeta de artista/álbum. Exportada para probarla.
+export async function removeDirIfEmpty(dir) {
+  try {
+    await fs.rmdir(dir);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function runExecFile(cmd, args, options = {}) {
@@ -269,6 +284,10 @@ async function downloadItem(item, musicDir, run, ytDlp, ffmpeg = 'ffmpeg', cover
   try {
     await fs.mkdir(albumDir, { recursive: true });
   } catch (err) {
+    // El mkdir recursivo puede haber creado la carpeta de artista antes
+    // de fallar en la de álbum: no dejarla vacía.
+    await removeDirIfEmpty(albumDir);
+    await removeDirIfEmpty(artistDir);
     if (err.code === 'EACCES' || err.code === 'EROFS') {
       throw fail(500, 'no se puede escribir en la carpeta de música: revisá los permisos de la carpeta music (el usuario del contenedor, UID 10001, tiene que poder escribir ahí; ver README, “Permisos de las carpetas data y music”)');
     }
@@ -283,30 +302,35 @@ async function downloadItem(item, musicDir, run, ytDlp, ffmpeg = 'ffmpeg', cover
       '-x', '--audio-format', 'opus', '--audio-quality', '192K',
       '--no-playlist', '-o', outPath, item.url,
     ]);
+    const file = `${outPath}.opus`;
+    try {
+      await fs.access(file);
+    } catch {
+      throw fail(502, `yt-dlp terminó pero no generó el archivo de "${item.title}"`);
+    }
+    // yt-dlp no embebe metadatos en el audio: sin esto, el escaneo solo
+    // vería el nombre del archivo. Se etiquetan artista/título/álbum
+    // (identificados por el enriquecimiento) con ffmpeg, sin recodificar.
+    // Si el etiquetado falla, la descarga igual sirve: solo se pierde la
+    // info (tagOpusFile nunca lanza).
+    await tagOpusFile(file, { title: item.title, artist: item.artist, album: item.album }, run, ffmpeg);
+    // La portada (Deezer/iTunes o la miniatura del video) se incrusta
+    // después del etiquetado, que limpia los metadatos: así no se
+    // pierde. Sin portada, la canción queda con el placeholder.
+    // (embedCover nunca lanza.)
+    if (cover) await embedCover(file, cover, run, ffmpeg);
   } catch (err) {
+    // Si la descarga falla, no quedan carpetas vacías de artista/álbum:
+    // solo se borran si quedaron vacías (con canciones no se tocan).
+    await removeDirIfEmpty(albumDir);
+    await removeDirIfEmpty(artistDir);
+    if (err.statusCode) throw err;
     if (err.killed || /timed out/i.test(err.message || '')) {
       throw fail(504, `la descarga de "${item.title}" tardó más de 10 minutos`);
     }
     throw fail(502, `falló la descarga de "${item.title}": ${shortError(err)}`);
   }
-
   const file = `${outPath}.opus`;
-  try {
-    await fs.access(file);
-  } catch {
-    throw fail(502, `yt-dlp terminó pero no generó el archivo de "${item.title}"`);
-  }
-  // yt-dlp no embebe metadatos en el audio: sin esto, el escaneo solo
-  // vería el nombre del archivo. Se etiquetan artista/título/álbum
-  // (identificados por el enriquecimiento) con ffmpeg, sin recodificar.
-  // Si el etiquetado falla, la descarga igual sirve: solo se pierde la
-  // info (tagOpusFile nunca lanza).
-  await tagOpusFile(file, { title: item.title, artist: item.artist, album: item.album }, run, ffmpeg);
-  // La portada (Deezer/iTunes o la miniatura del video) se incrusta
-  // después del etiquetado, que limpia los metadatos: así no se
-  // pierde. Sin portada, la canción queda con el placeholder.
-  // (embedCover nunca lanza.)
-  if (cover) await embedCover(file, cover, run, ffmpeg);
   return path.relative(musicDir, file).split(path.sep).join('/');
 }
 
@@ -330,10 +354,17 @@ async function downloadYouTubeItems(resolveItemsFn, deps = {}) {
   const scan = deps.scan || (await import('./library.js')).scanLibrary;
   const ytDlp = deps.ytDlp || 'yt-dlp';
   const ffmpeg = deps.ffmpeg || 'ffmpeg';
+  // Avance para el trabajo en segundo plano (ver server/src/jobs.js):
+  // total al resolver los ítems, done + ítem actual tras cada descarga.
+  // Nunca rompe la descarga si el callback falla.
+  const report = (p) => {
+    try { deps.onProgress?.(p); } catch { /* el progreso no puede fallar la descarga */ }
+  };
 
   try {
     await checkTools(run, [[ytDlp, ['--version']], [ffmpeg, ['-version']]], 'yt-dlp/ffmpeg no disponibles en el servidor');
     const items = await resolveItemsFn(run, ytDlp);
+    report({ total: items.length, done: 0, current: null });
     // Enriquecimiento de metadatos (ver server/src/enrich.js): parseo
     // "Artista - Título" y álbum por MusicBrainz, antes de decidir las
     // carpetas. Nunca falla la descarga: si no se identifica nada, el
@@ -358,7 +389,9 @@ async function downloadYouTubeItems(resolveItemsFn, deps = {}) {
     }
     const downloaded = [];
     for (const item of enriched) {
-      downloaded.push(await downloadItem(item, musicDir, run, ytDlp, ffmpeg, item.cover || null));
+      const rel = await downloadItem(item, musicDir, run, ytDlp, ffmpeg, item.cover || null);
+      downloaded.push(rel);
+      report({ total: enriched.length, done: downloaded.length, current: item.title, downloaded: rel });
     }
     const tracks = await scan();
     // Las canciones nuevas ya tienen artista y título: arrancar la
@@ -517,6 +550,10 @@ async function moveStagedFile(stagedPath, stagingDir, musicDir, parseFile, enric
   try {
     await fs.mkdir(albumDir, { recursive: true });
   } catch (err) {
+    // El mkdir recursivo puede haber creado la carpeta de artista antes
+    // de fallar en la de álbum: no dejarla vacía.
+    await removeDirIfEmpty(albumDir);
+    await removeDirIfEmpty(artistDir);
     if (err.code === 'EACCES' || err.code === 'EROFS') {
       throw fail(500, 'no se puede escribir en la carpeta de música: revisá los permisos de la carpeta music (el usuario del contenedor, UID 10001, tiene que poder escribir ahí; ver README, “Permisos de las carpetas data y music”)');
     }
@@ -525,24 +562,32 @@ async function moveStagedFile(stagedPath, stagingDir, musicDir, parseFile, enric
 
   const outPath = await uniqueOutPath(albumDir, sanitizeName(title));
   const file = `${outPath}.opus`;
-  // Si el enriquecimiento identificó algo, etiquetar el archivo antes
-  // de moverlo para que el escaneo lo lea con artista y álbum.
-  if (enriched && (enriched.artist || enriched.album) && enrichDeps.run) {
-    await tagOpusFile(stagedPath, { title, artist, album }, enrichDeps.run, enrichDeps.ffmpeg || 'ffmpeg');
+  try {
+    // Si el enriquecimiento identificó algo, etiquetar el archivo antes
+    // de moverlo para que el escaneo lo lea con artista y álbum.
+    if (enriched && (enriched.artist || enriched.album) && enrichDeps.run) {
+      await tagOpusFile(stagedPath, { title, artist, album }, enrichDeps.run, enrichDeps.ffmpeg || 'ffmpeg');
+    }
+    // Portada (ver server/src/cover.js): solo si se pudo leer los
+    // metadatos y el archivo NO trae portada embebida (spotdl suele
+    // traer la de Spotify; no se sobreescribe). Si no se pudieron leer
+    // los metadatos no se busca portada: no se sabe si ya hay una.
+    // (findCover/embedCover nunca lanzan.)
+    const hasPicture = Array.isArray(common?.picture) && common.picture.length > 0;
+    if (common !== null && !hasPicture && enrichDeps.run) {
+      const cover = await findCover({ artist, title, album, thumbnailUrl: null }, {
+        fetchImpl: enrichDeps.fetchImpl || globalThis.fetch,
+      });
+      if (cover) await embedCover(stagedPath, cover, enrichDeps.run, enrichDeps.ffmpeg || 'ffmpeg');
+    }
+    await fs.rename(stagedPath, file);
+  } catch (err) {
+    // Si mover el archivo falla, no quedan carpetas vacías de
+    // artista/álbum: solo se borran si quedaron vacías.
+    await removeDirIfEmpty(albumDir);
+    await removeDirIfEmpty(artistDir);
+    throw err;
   }
-  // Portada (ver server/src/cover.js): solo si se pudo leer los
-  // metadatos y el archivo NO trae portada embebida (spotdl suele
-  // traer la de Spotify; no se sobreescribe). Si no se pudieron leer
-  // los metadatos no se busca portada: no se sabe si ya hay una.
-  // (findCover/embedCover nunca lanzan.)
-  const hasPicture = Array.isArray(common?.picture) && common.picture.length > 0;
-  if (common !== null && !hasPicture && enrichDeps.run) {
-    const cover = await findCover({ artist, title, album, thumbnailUrl: null }, {
-      fetchImpl: enrichDeps.fetchImpl || globalThis.fetch,
-    });
-    if (cover) await embedCover(stagedPath, cover, enrichDeps.run, enrichDeps.ffmpeg || 'ffmpeg');
-  }
-  await fs.rename(stagedPath, file);
   return path.relative(musicDir, file).split(path.sep).join('/');
 }
 
@@ -566,6 +611,10 @@ async function downloadSpotifyItems(resolveItemsFn, deps = {}) {
   const run = deps.run || runExecFile;
   const spotdl = deps.spotdl || 'spotdl';
   const ffmpeg = deps.ffmpeg || 'ffmpeg';
+  // Avance para el trabajo en segundo plano (ver server/src/jobs.js).
+  const report = (p) => {
+    try { deps.onProgress?.(p); } catch { /* el progreso no puede fallar la descarga */ }
+  };
 
   let staging = null;
   try {
@@ -577,6 +626,7 @@ async function downloadSpotifyItems(resolveItemsFn, deps = {}) {
     staging = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-spotdl-'));
     await checkTools(run, [[spotdl, ['--version']], [ffmpeg, ['-version']]], 'spotdl/ffmpeg no disponibles en el servidor');
     const items = await resolveItemsFn(run, spotdl);
+    report({ total: items.length, done: 0, current: null });
     const downloaded = [];
     const moved = new Set();
     for (const item of items) {
@@ -585,15 +635,25 @@ async function downloadSpotifyItems(resolveItemsFn, deps = {}) {
       // nombre del archivo, se mueven todos los .opus nuevos del staging.
       // Así, si una canción falla a mitad de la playlist, las anteriores
       // ya quedaron en la biblioteca (igual que el flujo de yt-dlp).
+      let movedHere = 0;
       for (const staged of await collectOpusFiles(staging)) {
         if (moved.has(staged)) continue;
         moved.add(staged);
-        downloaded.push(await moveStagedFile(staged, staging, musicDir, parseFile, {
+        const rel = await moveStagedFile(staged, staging, musicDir, parseFile, {
           fetchImpl: deps.fetchImpl || deps.fetch || globalThis.fetch,
           sleep: deps.sleep,
           run,
           ffmpeg,
-        }));
+        });
+        downloaded.push(rel);
+        movedHere += 1;
+        report({ total: items.length, done: downloaded.length, current: item.title, downloaded: rel });
+      }
+      // Si spotdl terminó sin dejar ningún archivo nuevo para este ítem,
+      // el avance igual refleja que el ítem se procesó (el trabajo
+      // queda 'failed' al final si no se guardó nada, ver jobs.js).
+      if (movedHere === 0) {
+        report({ total: items.length, done: downloaded.length, current: item.title });
       }
     }
     const tracks = await scan();

@@ -260,7 +260,7 @@
   <!-- Descargar música -->
   <section class="card">
     <h2>Descargar música</h2>
-    <p>Pegá el link de una canción, álbum o playlist de YouTube o de Spotify. Se descarga como Opus a 192 kbps y se guarda en la biblioteca como <strong>Artista / Álbum / Canción.opus</strong>. Puede tardar varios minutos; solo se puede hacer una descarga a la vez (máximo 20 canciones por playlist).</p>
+    <p>Pegá el link de una canción, álbum o playlist de YouTube o de Spotify. Se descarga como Opus a 192 kbps y se guarda en la biblioteca como <strong>Artista / Álbum / Canción.opus</strong>. Puede tardar varios minutos; solo se puede hacer una descarga a la vez (máximo 20 canciones por playlist). La descarga corre en segundo plano: podés cerrar esta página, sigue en el servidor y el progreso se ve acá.</p>
     <p><strong>Usala solo para contenido propio o con licencia.</strong> Descargar música con derechos puede violar los términos de servicio de YouTube o Spotify.</p>
     <div class="row">
       <input id="dlUrl" placeholder="https://www.youtube.com/watch?v=… o https://open.spotify.com/track/…" autocomplete="off" style="flex:1; min-width:220px">
@@ -466,6 +466,10 @@ function mostrar() {
   // muestra su progreso y se sigue encuestando mientras corra.
   consultarEstadoLetras();
   iniciarEncuestaLetras();
+  // Igual para las descargas: si hay un trabajo en curso (o terminó
+  // antes), se muestra su progreso y se sigue encuestando mientras corra.
+  consultarEstadoDescarga();
+  iniciarEncuestaDescarga();
 }
 
 // ---------- Solicitudes de descarga ----------
@@ -522,6 +526,12 @@ async function decidirSolicitud(id, accion) {
       ? 'Solicitud aprobada: la descarga arrancó en segundo plano.'
       : 'Solicitud rechazada.');
     await cargarSolicitudes();
+    // Al aprobar, la descarga arranca: se sigue su progreso en la
+    // sección "Descargar música" y la lista se actualiza al terminar.
+    if (accion === 'approve') {
+      iniciarEncuestaDescarga();
+      consultarEstadoDescarga();
+    }
   } catch (e) {
     msg('Error: ' + e.message);
   }
@@ -665,6 +675,73 @@ $('btnLyrics').onclick = async () => {
   }
 };
 
+// ---------- Descarga en segundo plano ----------
+// El POST /api/admin/download responde 202 de inmediato (antes era
+// síncrono y el nginx cortaba a los 60 s con 504). El progreso se
+// consulta cada 2 segundos mientras el trabajo corre, igual que las
+// letras. Todo se muestra con textContent / createElement, nunca con innerHTML.
+let downloadTimer = null;
+
+function mostrarProgresoDescarga(s) {
+  const list = $('dlList');
+  // Sin trabajo previo no hay nada que mostrar.
+  if (!s.id) {
+    $('dlStatus').textContent = '';
+    list.textContent = '';
+    $('btnDownload').disabled = false;
+    return;
+  }
+  $('btnDownload').disabled = s.status === 'running';
+  list.textContent = '';
+  for (const file of s.downloaded || []) {
+    const li = document.createElement('li');
+    li.textContent = file;
+    list.append(li);
+  }
+  if (s.status === 'running') {
+    $('dlStatus').textContent = 'Descargando… ' + s.done + ' de ' + (s.total || '?')
+      + (s.current ? ' · ' + s.current : '')
+      + '. Podés cerrar esta página: la descarga sigue en el servidor.';
+  } else if (s.status === 'done') {
+    $('dlStatus').textContent = 'Descarga completa: ' + s.downloaded.length
+      + (s.downloaded.length === 1 ? ' canción. ' : ' canciones. ')
+      + 'Biblioteca: ' + (s.tracks ?? '—') + ' canciones.';
+  } else if (s.status === 'failed') {
+    $('dlStatus').textContent = 'Error al descargar: ' + (s.error || 'la descarga falló');
+  }
+}
+
+function pararEncuestaDescarga() {
+  if (downloadTimer) {
+    clearInterval(downloadTimer);
+    downloadTimer = null;
+  }
+}
+
+async function consultarEstadoDescarga() {
+  try {
+    const s = await api('/admin/download/status');
+    mostrarProgresoDescarga(s);
+    if (s.status === 'running') return;
+    pararEncuestaDescarga();
+    // Al terminar (bien o mal), la lista de solicitudes y el contador
+    // de canciones se actualizan: la solicitud aprobada pasa a Lista o
+    // a Falló con su error.
+    if (s.id) {
+      await cargarSolicitudes();
+      await actualizarCanciones();
+    }
+  } catch (e) {
+    pararEncuestaDescarga();
+    $('dlStatus').textContent = 'Error al consultar el progreso: ' + e.message;
+  }
+}
+
+function iniciarEncuestaDescarga() {
+  pararEncuestaDescarga();
+  downloadTimer = setInterval(consultarEstadoDescarga, 2000);
+}
+
 // La herramienta se auto-selecciona según el link pegado.
 $('dlUrl').addEventListener('input', () => {
   const url = $('dlUrl').value.toLowerCase();
@@ -680,28 +757,28 @@ $('btnDownload').onclick = async () => {
     return;
   }
   btn.disabled = true;
-  $('dlStatus').textContent = 'Descargando… puede tardar varios minutos. No cierres esta página.';
+  $('dlStatus').textContent = 'Iniciando descarga…';
   $('dlList').textContent = '';
   try {
+    // 202 de inmediato: la descarga corre en segundo plano y el
+    // progreso se sigue por polling, sin quedarse esperando.
     const r = await api('/admin/download', {
       method: 'POST',
       body: JSON.stringify({ url, tool: $('dlTool').value }),
     });
-    $('dlStatus').textContent = 'Descarga completa: ' + r.downloaded.length
-      + (r.downloaded.length === 1 ? ' canción. ' : ' canciones. ')
-      + 'Biblioteca: ' + r.tracks + ' canciones.';
-    // Las rutas vienen del servidor y se muestran como texto, nunca con innerHTML.
-    for (const file of r.downloaded) {
-      const li = document.createElement('li');
-      li.textContent = file;
-      $('dlList').append(li);
-    }
     $('dlUrl').value = '';
-    await actualizarCanciones();
+    mostrarProgresoDescarga(r.job);
+    iniciarEncuestaDescarga();
   } catch (e) {
-    $('dlStatus').textContent = 'Error al descargar: ' + e.message;
-  } finally {
-    btn.disabled = false;
+    // 409: ya hay una descarga en curso; se muestra su progreso igual.
+    if (/en curso/.test(e.message)) {
+      $('dlStatus').textContent = 'Ya hay una descarga en curso.';
+      iniciarEncuestaDescarga();
+      consultarEstadoDescarga();
+    } else {
+      $('dlStatus').textContent = 'Error al descargar: ' + e.message;
+      btn.disabled = false;
+    }
   }
 };
 

@@ -360,10 +360,16 @@ descarga directo. Es el mismo motivo por el que la descarga por URL
   primero.
 - `POST /api/admin/download-requests/:id/approve` (solo admin): solo
   si está pendiente; la marca aprobada y arranca la descarga en
-  segundo plano. 404 si no existe, 409 si ya fue decidida.
+  segundo plano. 404 si no existe, 409 si ya fue decidida o si ya hay
+  una descarga en curso (en ese caso sigue pendiente y se puede
+  aprobar de nuevo cuando la otra termine).
 - `POST /api/admin/download-requests/:id/reject` (solo admin): solo si
   está pendiente; la marca rechazada y no se descarga nada. 404 si no
   existe, 409 si ya fue decidida.
+- `GET /api/admin/download/status` (solo admin) y
+  `GET /api/downloads/status` (con sesión): estado del trabajo de
+  descarga en curso o del último terminado (`idle` / `running` /
+  `done` / `failed`, con avance, canciones guardadas y error).
 
 ## Radio en vivo (estaciones reales)
 
@@ -410,7 +416,39 @@ guarda el audio como **Opus a 192 kbps** en
 `MUSIC_DIR/Artista/Álbum/Canción.opus` (si no hay álbum, usa la carpeta
 `Singles`; si ya existe una carpeta de artista o álbum con otro uso de
 mayúsculas o acentos, la reutiliza). Al terminar, la biblioteca se
-escanea sola y las canciones aparecen en la app.
+escanea sola y las canciones aparecen en la app **sin recargar la
+página**: la app consulta el estado de la descarga y refresca la lista
+automáticamente.
+
+### La descarga corre en segundo plano
+
+`POST /api/admin/download` responde **202 de inmediato** con el trabajo
+arrancado (`{ job }`) y la descarga corre detrás, sin bloquear la
+respuesta: antes era síncrona y el nginx cortaba a los 60 s con 504
+mientras la descarga seguía (o moría) en segundo plano. El progreso se
+consulta con polling en `GET /api/admin/download/status` (admin) o
+`GET /api/downloads/status` (cualquier usuario logueado): devuelve el
+estado (`idle` / `running` / `done` / `failed`), el ítem actual, el
+avance (`done` / `total`), las canciones guardadas (`downloaded`) y el
+error claro si falla (`error`). El panel admin muestra ese progreso
+cada 2 segundos; la app, cada 5 segundos, y cuando el trabajo pasa a
+`done` vuelve a pedir `GET /api/tracks` para que la canción nueva
+aparezca en Inicio y Búsqueda sin recargar. Si la descarga falla, no se
+refresca nada y el error se ve en el panel y en "Mis solicitudes" del
+usuario que la pidió. Lo mismo vale para aprobar una solicitud:
+`POST /api/admin/download-requests/:id/approve` arranca la descarga en
+segundo plano y responde sin esperar a que termine.
+
+Una sola descarga a la vez: el candado se libera siempre (aunque la
+descarga falle, el cliente se desconecte o el proceso hijo muera) y el
+estado muestra qué descarga está en curso y desde cuándo. Si spotdl o
+yt-dlp termina sin guardar ninguna canción, el trabajo queda `failed`
+con el mensaje real del error (no un 504 genérico) y la solicitud
+queda registrada como fallida. Las carpetas vacías de artista/álbum
+que deja una descarga fallida se limpian solas. Como red de seguridad,
+los nginx de web y admin tienen `proxy_read_timeout 600s`
+(`proxy_send_timeout 600s`, `proxy_connect_timeout 30s`), para que un
+request largo no dé 504 aunque algo siga siendo síncrono.
 
 ### Cómo se identifican artista y álbum
 
@@ -485,6 +523,8 @@ Límites:
   requiere sesión de admin. Recibe `{ url, tool }` con `tool` igual a
   `'yt-dlp'` o `'spotdl'`; si no viene, se autodetecta por el host de la
   URL. Si la URL no coincide con la herramienta, responde 400.
+  Responde **202** de inmediato con el trabajo arrancado; el progreso
+  se consulta en `GET /api/admin/download/status`.
 - Si la herramienta no está instalada en el servidor, responde 503
   (ver abajo).
 

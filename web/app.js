@@ -261,6 +261,84 @@ function installBackTrap() {
     window.history.pushState({ view: currentView, trap: true }, '');
   } catch { /* sin historial (p. ej. file://) */ }
 }
+// ---------- Actualización automática de la biblioteca ----------
+// Cuando termina una descarga (desde el panel admin o al aprobar una
+// solicitud), la canción nueva debe aparecer en la biblioteca sin
+// recargar la página. La app consulta el estado de la descarga cada 5
+// segundos y, cuando un trabajo pasa a "listo", vuelve a pedir la lista
+// de canciones y re-renderiza solo la vista actual, sin cambiar de
+// pantalla ni perder el scroll (no es showView: ese resetea el scroll y
+// toca la pila de navegación). Si la descarga falla, no se refresca
+// nada: el error se ve en la lista de solicitudes del usuario.
+let lastDownloadJobId = null;
+let lastDownloadJobStatus = null;
+let downloadPollTimer = null;
+
+// Re-renderiza solo la vista actual con la lista nueva. Las vistas que
+// no dependen de las canciones (radio, amigos, wrapped, perfil,
+// karaoke) no se tocan: en karaoke un re-render a mitad de canción
+// podría mover la letra sincronizada.
+function refreshTracksView() {
+  if (currentView === 'inicio') renderHome();
+  else if (currentView === 'buscar') { renderSearch(); refreshMyRequests(); }
+  else if (currentView === 'artista') renderArtist();
+  else if (currentView === 'playlists') renderPlaylists();
+  else if (currentView === 'favoritos') renderFavsHistory();
+  else if (currentView === 'descubrir') renderDiscover();
+  else if (currentView === 'reproductor') { renderFullPlayer(); renderQueue(); }
+}
+
+async function pollDownloadStatus() {
+  // Invitados: no tienen sesión de usuario (el endpoint pide login).
+  if (isGuestMode() || !me || document.hidden) return;
+  let status;
+  try {
+    status = await api('/downloads/status');
+  } catch {
+    return; // La sesión pudo expirar o el servidor no responder.
+  }
+  if (!status || !status.id || status.status === 'idle') return;
+  const isNewJob = status.id !== lastDownloadJobId;
+  if (!isNewJob && status.status === lastDownloadJobStatus) return;
+  if (status.status === 'running') {
+    // Un trabajo nuevo en curso (o uno anterior que sigue corriendo)
+    // solo actualiza el recuerdo: nada que refrescar todavía.
+    lastDownloadJobId = status.id;
+    lastDownloadJobStatus = status.status;
+    return;
+  }
+  // Solo al pasar a "listo" se refresca la biblioteca: al fallar, el
+  // error se ve en "Mis solicitudes" (refreshMyRequests) y la lista no
+  // cambia.
+  if (status.status === 'done' && lastDownloadJobStatus !== 'done') {
+    try {
+      tracks = await api('/tracks');
+    } catch {
+      // Sin lista nueva no hay nada que refrescar.
+    }
+    refreshTracksView();
+    refreshMyRequests();
+  } else if (status.status === 'failed') {
+    refreshMyRequests();
+  }
+  lastDownloadJobId = status.id;
+  lastDownloadJobStatus = status.status;
+}
+
+function startDownloadPoll() {
+  stopDownloadPoll();
+  lastDownloadJobId = null;
+  lastDownloadJobStatus = null;
+  downloadPollTimer = setInterval(pollDownloadStatus, 5000);
+}
+
+function stopDownloadPoll() {
+  if (downloadPollTimer) {
+    clearInterval(downloadPollTimer);
+    downloadPollTimer = null;
+  }
+}
+
 function showView(name, opts) {
   if (VIEWS.indexOf(name) === -1) name = 'inicio';
   // Modo invitado: solo fiesta/karaoke y lo necesario para pedir canciones.
@@ -1882,6 +1960,7 @@ $('duoPartner').addEventListener('change', renderLyrics);
 
 /* ---------- Login / logout / arranque ---------- */
 function showLogin() {
+  stopDownloadPoll();
   backTrapInstalled = false;
   $('app').classList.add('hidden');
   $('login').classList.remove('hidden');
@@ -1903,6 +1982,9 @@ async function showApp() {
     showView('karaoke');
     return;
   }
+  // El polling de descargas solo corre con sesión de usuario (los
+  // invitados no descargan y el endpoint pide login).
+  startDownloadPoll();
   if (collabIds === null) {
     collabIds = seededShuffle(tracks, hashStr('viernes')).slice(0, 8).map((t) => String(t.id));
     lsWrite(LS.collab, collabIds);
