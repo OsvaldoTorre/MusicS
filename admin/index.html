@@ -206,6 +206,7 @@
         <small>Usuarios, biblioteca y estado de MusicS</small>
       </div>
     </div>
+    <button class="ghost" id="btnBackToApp" title="Volver a la app de MusicS">‹ Volver a MusicS</button>
     <button class="ghost" id="btnLogout">
       <svg viewBox="0 0 24 24"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg>
       Salir
@@ -702,6 +703,11 @@ $('btnDownload').onclick = async () => {
   } finally {
     btn.disabled = false;
   }
+};
+
+// Volver a la app: el panel vive en :8081 y la app en :8080 del mismo servidor.
+$('btnBackToApp').onclick = () => {
+  location.href = location.protocol + '//' + location.hostname + ':8080/';
 };
 
 $('btnLogout').onclick = async () => {

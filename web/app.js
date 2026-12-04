@@ -197,7 +197,6 @@ let selectedGenre = '';
 let myRequests = []; // mis solicitudes de descarga (GET /api/download-requests)
 let openPlaylistId = null;
 let currentArtist = '';
-let artistReturnView = 'buscar';
 let openRelease = null; // lanzamiento abierto en la vista de artista
 let lyricsState = { lines: [], timed: false, trackId: null, activeIdx: -1 };
 let sleepTimerId = null;
@@ -237,11 +236,24 @@ const trackById = (id) => tracks.find((t) => String(t.id) === String(id));
 
 /* ---------- Navegación ---------- */
 const VIEWS = ['inicio', 'buscar', 'artista', 'descubrir', 'radio', 'playlists', 'favoritos', 'karaoke', 'reproductor', 'amigos', 'wrapped', 'perfil'];
-function showView(name) {
+
+/* Historial tipo app: cada vista visitada es una entrada del historial
+   del navegador (#/vista), así el botón "atrás" del sistema navega
+   entre vistas de la app en vez de sacarla (o devolverla al login).
+   navStack es el espejo en memoria de esas entradas. Al entrar se hace
+   replaceState con la vista inicial; recargar con #/vista restaura esa
+   vista. `opts.push === false` es solo para el popstate (no re-empuja). */
+let navStack = ['inicio'];
+function showView(name, opts) {
   if (VIEWS.indexOf(name) === -1) name = 'inicio';
   // Modo invitado: solo fiesta/karaoke y lo necesario para pedir canciones.
   if (isGuestMode() && ['playlists', 'favoritos', 'perfil', 'amigos', 'wrapped'].indexOf(name) !== -1) {
     name = 'karaoke';
+  }
+  const push = !opts || opts.push !== false;
+  if (push && name !== currentView) {
+    navStack.push(name);
+    try { window.history.pushState({ view: name }, '', '#/' + name); } catch { /* sin historial (p. ej. file://) */ }
   }
   currentView = name;
   VIEWS.forEach((v) => {
@@ -264,9 +276,33 @@ function showView(name) {
   if (name === 'wrapped') renderWrapped();
   if (name === 'perfil') renderProfile();
   $('main').scrollTop = 0;
+  $('main').scrollLeft = 0; // nunca quedar corrido de lado al cambiar de vista
 }
 document.querySelectorAll('[data-nav]').forEach((b) => {
   b.addEventListener('click', () => showView(b.dataset.nav));
+});
+
+/* Atrás del sistema: vuelve a la vista anterior de la app. Si el
+   historial no trae vista (p. ej. entrada directa), se queda en Inicio. */
+window.addEventListener('popstate', (e) => {
+  const view = e.state && VIEWS.indexOf(e.state.view) !== -1 ? e.state.view : 'inicio';
+  showView(view, { push: false });
+  const i = navStack.lastIndexOf(currentView);
+  navStack = i >= 0 ? navStack.slice(0, i + 1) : [currentView];
+});
+
+/* Volver desde el botón "‹ Volver" de cada vista secundaria: retrocede
+   una entrada del historial (dispara el popstate de arriba); si no hay
+   vista anterior, va a Inicio sin salir de la app. */
+function goBack() {
+  // Ojo: `history` a secas es el historial de reproducciones (array);
+  // el del navegador es window.history.
+  if (navStack.length > 1) window.history.back();
+  else showView('inicio');
+}
+document.addEventListener('click', (e) => {
+  const b = e.target && e.target.closest ? e.target.closest('.back-btn') : null;
+  if (b) { e.preventDefault(); goBack(); }
 });
 
 /* Click en un nombre de artista (filas, tarjetas, reproductor, búsqueda):
@@ -551,7 +587,6 @@ function artistTracks(name) {
 }
 function showArtist(name) {
   currentArtist = (name || '').trim();
-  artistReturnView = VIEWS.indexOf(currentView) !== -1 && currentView !== 'artista' ? currentView : 'buscar';
   openRelease = null;
   showView('artista');
 }
@@ -1360,6 +1395,10 @@ function setPlayIcons() {
 }
 function updatePlayerUI() {
   const t = currentTrack;
+  // Sin canción no hay nada que mostrar: la barra se oculta por completo
+  // y el contenido deja de reservar su espacio (clase no-track en #app).
+  $('playerBar').classList.toggle('hidden', !t);
+  $('app').classList.toggle('no-track', !t);
   $('barTitle').textContent = t ? t.title : 'Sin canción';
   $('barArtist').innerHTML = t
     ? (t.artist
@@ -1668,7 +1707,7 @@ document.querySelectorAll('#filterChips .chip').forEach((c) => {
 });
 
 /* ---------- Página de artista: eventos ---------- */
-$('artistBackBtn').addEventListener('click', () => showView(artistReturnView));
+$('artistBackBtn').addEventListener('click', () => goBack());
 $('artistPlayAllBtn').addEventListener('click', () => {
   const list = artistTracks(currentArtist);
   if (list.length) playTrack(list[0].id, { queueIds: list.map((t) => String(t.id)) });
@@ -1871,6 +1910,14 @@ $('guestLoginForm').addEventListener('submit', async (e) => {
   try {
     me = await api('/me');
     await showApp();
+    // Historial tipo app: la vista actual es la entrada inicial; si la
+    // URL trae #/vista (recarga o link), se restaura esa vista. Ojo: la
+    // vista de la URL se lee ANTES del replaceState, que la reescribe.
+    const hashView = (window.location.hash || '').replace(/^#\/?/, '');
+    const targetView = VIEWS.indexOf(hashView) !== -1 ? hashView : currentView;
+    navStack = [targetView];
+    try { window.history.replaceState({ view: targetView }, '', '#/' + targetView); } catch { /* sin historial */ }
+    if (targetView !== currentView) showView(targetView, { push: false });
   } catch {
     // Sin sesión de usuario: ¿hay una sesión de invitado guardada?
     if (guest && guest.guestToken && guest.roomCode) {

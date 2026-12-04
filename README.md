@@ -37,6 +37,15 @@ La app web tiene 14 pantallas con el estilo oscuro de Deezer (fondo
     agrupados en Álbumes, EP y Sencillos, con detalle por lanzamiento
     (ver abajo).
 
+La app se comporta como una aplicación instalada: cada vista visitada
+es una entrada del historial (`#/vista`), así el botón "atrás" del
+sistema navega entre vistas en vez de sacar de la app; cada vista
+secundaria tiene además un botón "‹ Volver" (el panel de admin tiene
+"‹ Volver a MusicS"). Recargar con `#/vista` restaura esa vista. La
+mini-barra del reproductor solo aparece cuando hay una canción
+seleccionada; sin canción queda oculta y el contenido no reserva su
+espacio.
+
 ### Qué es real y qué es local/demo
 
 | Función | Estado |
