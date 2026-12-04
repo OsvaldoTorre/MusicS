@@ -237,13 +237,30 @@ const trackById = (id) => tracks.find((t) => String(t.id) === String(id));
 /* ---------- Navegación ---------- */
 const VIEWS = ['inicio', 'buscar', 'artista', 'descubrir', 'radio', 'playlists', 'favoritos', 'karaoke', 'reproductor', 'amigos', 'wrapped', 'perfil'];
 
-/* Historial tipo app: cada vista visitada es una entrada del historial
-   del navegador (#/vista), así el botón "atrás" del sistema navega
-   entre vistas de la app en vez de sacarla (o devolverla al login).
-   navStack es el espejo en memoria de esas entradas. Al entrar se hace
-   replaceState con la vista inicial; recargar con #/vista restaura esa
-   vista. `opts.push === false` es solo para el popstate (no re-empuja). */
+/* Navegación solo con el flujo de la app: el botón "atrás" del sistema
+   NO navega. Cada vista visitada se refleja en el hash de la URL con
+   replaceState (nunca pushState), así no se crean entradas nuevas; y al
+   entrar a la app se deja una entrada "trampa" en el historial: si el
+   usuario pulsa atrás, el popstate la repone y restaura la vista actual,
+   sin cambiar de vista, sin mostrar el login y sin salir de la app.
+   navStack es la pila interna de vistas: solo ella mueve el regreso
+   (botones "‹ Volver"). Al entrar se hace replaceState con la vista
+   inicial; recargar con #/vista restaura esa vista. */
 let navStack = ['inicio'];
+let backTrapInstalled = false;
+/* Deja el historial con [entrada base, trampa]: el próximo atrás cae en
+   la trampa y el popstate la repone. Solo se instala una vez por entrada
+   a la app; showLogin() la desactiva. */
+function installBackTrap() {
+  if (backTrapInstalled) return;
+  backTrapInstalled = true;
+  try {
+    // Sin URL en las llamadas: se conserva la actual, que puede traer
+    // #/vista para restaurar al entrar (el inicio la lee después).
+    window.history.replaceState({ view: currentView }, '');
+    window.history.pushState({ view: currentView, trap: true }, '');
+  } catch { /* sin historial (p. ej. file://) */ }
+}
 function showView(name, opts) {
   if (VIEWS.indexOf(name) === -1) name = 'inicio';
   // Modo invitado: solo fiesta/karaoke y lo necesario para pedir canciones.
@@ -253,8 +270,9 @@ function showView(name, opts) {
   const push = !opts || opts.push !== false;
   if (push && name !== currentView) {
     navStack.push(name);
-    try { window.history.pushState({ view: name }, '', '#/' + name); } catch { /* sin historial (p. ej. file://) */ }
   }
+  // El hash siempre refleja la vista actual, sin crear entradas nuevas.
+  try { window.history.replaceState({ view: name }, '', '#/' + name); } catch { /* sin historial (p. ej. file://) */ }
   currentView = name;
   VIEWS.forEach((v) => {
     const el = $('screen-' + v);
@@ -282,23 +300,27 @@ document.querySelectorAll('[data-nav]').forEach((b) => {
   b.addEventListener('click', () => showView(b.dataset.nav));
 });
 
-/* Atrás del sistema: vuelve a la vista anterior de la app. Si el
-   historial no trae vista (p. ej. entrada directa), se queda en Inicio. */
-window.addEventListener('popstate', (e) => {
-  const view = e.state && VIEWS.indexOf(e.state.view) !== -1 ? e.state.view : 'inicio';
-  showView(view, { push: false });
-  const i = navStack.lastIndexOf(currentView);
-  navStack = i >= 0 ? navStack.slice(0, i + 1) : [currentView];
+/* Atrás del sistema: no navega. Se ignora el evento, se restaura la
+   vista actual (hash y trampa) y la app queda exactamente igual. Si se
+   está en el login, no se hace nada: ahí el atrás se comporta normal. */
+window.addEventListener('popstate', () => {
+  if ($('app').classList.contains('hidden')) return;
+  try {
+    window.history.replaceState({ view: currentView }, '', '#/' + currentView);
+    window.history.pushState({ view: currentView, trap: true }, '', '#/' + currentView);
+  } catch { /* sin historial */ }
 });
 
 /* Volver desde el botón "‹ Volver" de cada vista secundaria: retrocede
-   una entrada del historial (dispara el popstate de arriba); si no hay
-   vista anterior, va a Inicio sin salir de la app. */
+   en la pila interna de la app, sin tocar el historial del navegador.
+   Si no hay vista anterior, va a Inicio sin salir de la app. */
 function goBack() {
-  // Ojo: `history` a secas es el historial de reproducciones (array);
-  // el del navegador es window.history.
-  if (navStack.length > 1) window.history.back();
-  else showView('inicio');
+  if (navStack.length > 1) {
+    navStack.pop();
+    showView(navStack[navStack.length - 1], { push: false });
+  } else {
+    showView('inicio', { push: false });
+  }
 }
 document.addEventListener('click', (e) => {
   const b = e.target && e.target.closest ? e.target.closest('.back-btn') : null;
@@ -1860,6 +1882,7 @@ $('duoPartner').addEventListener('change', renderLyrics);
 
 /* ---------- Login / logout / arranque ---------- */
 function showLogin() {
+  backTrapInstalled = false;
   $('app').classList.add('hidden');
   $('login').classList.remove('hidden');
 }
@@ -1871,6 +1894,7 @@ $('adminBtnProfile').addEventListener('click', openAdmin);
 async function showApp() {
   $('login').classList.add('hidden');
   $('app').classList.remove('hidden');
+  installBackTrap();
   applyGuestMode();
   tracks = await api('/tracks');
   if (isGuestMode()) {
@@ -1972,13 +1996,12 @@ $('guestLoginForm').addEventListener('submit', async (e) => {
   try {
     me = await api('/me');
     await showApp();
-    // Historial tipo app: la vista actual es la entrada inicial; si la
-    // URL trae #/vista (recarga o link), se restaura esa vista. Ojo: la
-    // vista de la URL se lee ANTES del replaceState, que la reescribe.
+    // Al entrar, la vista actual es la entrada inicial; si la URL trae
+    // #/vista (recarga o link), se restaura esa vista. Ojo: la vista de
+    // la URL se lee ANTES de mostrarla, porque showView reescribe el hash.
     const hashView = (window.location.hash || '').replace(/^#\/?/, '');
     const targetView = VIEWS.indexOf(hashView) !== -1 ? hashView : currentView;
     navStack = [targetView];
-    try { window.history.replaceState({ view: targetView }, '', '#/' + targetView); } catch { /* sin historial */ }
     if (targetView !== currentView) showView(targetView, { push: false });
   } catch {
     // Sin sesión de usuario: ¿hay una sesión de invitado guardada?
