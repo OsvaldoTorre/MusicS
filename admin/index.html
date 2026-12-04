@@ -680,6 +680,11 @@ $('btnLyrics').onclick = async () => {
 // síncrono y el nginx cortaba a los 60 s con 504). El progreso se
 // consulta cada 2 segundos mientras el trabajo corre, igual que las
 // letras. Todo se muestra con textContent / createElement, nunca con innerHTML.
+// Fallos seguidos al consultar el progreso de la descarga: un fallo
+// transitorio de red (Failed to fetch) no debe matar la encuesta;
+// solo tras varios seguidos se muestra el error y se detiene.
+const MAX_FALLOS_CONSULTA_DESCARGA = 5;
+let fallosConsultaDescarga = 0;
 let downloadTimer = null;
 
 function mostrarProgresoDescarga(s) {
@@ -721,6 +726,7 @@ function pararEncuestaDescarga() {
 async function consultarEstadoDescarga() {
   try {
     const s = await api('/admin/download/status');
+    fallosConsultaDescarga = 0;
     mostrarProgresoDescarga(s);
     if (s.status === 'running') return;
     pararEncuestaDescarga();
@@ -732,13 +738,29 @@ async function consultarEstadoDescarga() {
       await actualizarCanciones();
     }
   } catch (e) {
-    pararEncuestaDescarga();
-    $('dlStatus').textContent = 'Error al consultar el progreso: ' + e.message;
+    // Sesión expirada (401/403, el servidor responde 'no autorizado'):
+    // no tiene sentido seguir intentando.
+    if (/no autorizado|^40[13]$/.test(e.message)) {
+      fallosConsultaDescarga = 0;
+      pararEncuestaDescarga();
+      $('dlStatus').textContent = 'Tu sesión expiró: recargá la página e iniciá sesión de nuevo.';
+      return;
+    }
+    fallosConsultaDescarga += 1;
+    if (fallosConsultaDescarga >= MAX_FALLOS_CONSULTA_DESCARGA) {
+      pararEncuestaDescarga();
+      $('dlStatus').textContent = 'Error al consultar el progreso: ' + e.message;
+      return;
+    }
+    // Fallo transitorio de red: la encuesta sigue cada 2 s; aviso
+    // discreto que se limpia solo cuando vuelve el progreso.
+    $('dlStatus').textContent = 'Reintentando consultar el progreso…';
   }
 }
 
 function iniciarEncuestaDescarga() {
   pararEncuestaDescarga();
+  fallosConsultaDescarga = 0;
   downloadTimer = setInterval(consultarEstadoDescarga, 2000);
 }
 
