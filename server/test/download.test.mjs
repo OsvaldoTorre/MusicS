@@ -145,6 +145,7 @@ test('downloadYouTube rechaza una segunda descarga mientras hay una en curso (40
     run,
     musicDir: tmp,
     scan: async () => 1,
+    fetchImpl: noFetch,
   });
   // Esperar a que la primera descarga empiece (flag activo) antes de la segunda.
   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -312,7 +313,7 @@ test('downloadFromUrl con tool explícita usa esa herramienta', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
   const { run: spotdlRun, calls: spotdlCalls } = fakeSpotdlRun(oneSpotifySong());
   const spotify = await downloadFromUrl(SPOTIFY_URL, 'spotdl', {
-    run: spotdlRun, musicDir: tmp, scan: async () => 1, parseFile: fakeParseFile,
+    run: spotdlRun, musicDir: tmp, scan: async () => 1, parseFile: fakeParseFile, fetchImpl: noFetch,
   });
   assert.equal(spotdlCalls[0][0], 'spotdl');
   assert.equal(spotify.tool, 'spotdl');
@@ -320,7 +321,7 @@ test('downloadFromUrl con tool explícita usa esa herramienta', async () => {
 
   const { run: ytRun, calls: ytCalls } = fakeYtDlpRun();
   const youtube = await downloadFromUrl(YOUTUBE_URL, 'yt-dlp', {
-    run: ytRun, musicDir: tmp, scan: async () => 2,
+    run: ytRun, musicDir: tmp, scan: async () => 2, fetchImpl: noFetch,
   });
   assert.equal(ytCalls[0][0], 'yt-dlp');
   assert.equal(youtube.tool, 'yt-dlp');
@@ -333,14 +334,14 @@ test('downloadFromUrl autodetecta la herramienta por el host', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
   const { run: spotdlRun, calls: spotdlCalls } = fakeSpotdlRun(oneSpotifySong());
   const spotify = await downloadFromUrl(SPOTIFY_URL, undefined, {
-    run: spotdlRun, musicDir: tmp, scan: async () => 1, parseFile: fakeParseFile,
+    run: spotdlRun, musicDir: tmp, scan: async () => 1, parseFile: fakeParseFile, fetchImpl: noFetch,
   });
   assert.equal(spotdlCalls[0][0], 'spotdl');
   assert.equal(spotify.tool, 'spotdl');
 
   const { run: ytRun, calls: ytCalls } = fakeYtDlpRun();
   const youtube = await downloadFromUrl(YOUTUBE_URL, undefined, {
-    run: ytRun, musicDir: tmp, scan: async () => 2,
+    run: ytRun, musicDir: tmp, scan: async () => 2, fetchImpl: noFetch,
   });
   assert.equal(ytCalls[0][0], 'yt-dlp');
   assert.equal(youtube.tool, 'yt-dlp');
@@ -352,7 +353,7 @@ test('downloadSpotify descarga con spotdl y ubica por metadatos', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
   const { run, calls } = fakeSpotdlRun(oneSpotifySong());
   const result = await downloadSpotify(SPOTIFY_URL, {
-    run, musicDir: tmp, scan: async () => 1, parseFile: fakeParseFile,
+    run, musicDir: tmp, scan: async () => 1, parseFile: fakeParseFile, fetchImpl: noFetch,
   });
   assert.deepEqual(result, {
     downloaded: ['The Weeknd/After Hours/Blinding Lights.opus'],
@@ -381,7 +382,7 @@ test('downloadSpotify descarga como máximo 20 canciones de una playlist', async
   }));
   const { run, calls } = fakeSpotdlRun(songs);
   const result = await downloadSpotify('https://open.spotify.com/playlist/37i9dQZF1E8UXBoz02kGID', {
-    run, musicDir: tmp, scan: async () => 20, parseFile: fakeParseFile,
+    run, musicDir: tmp, scan: async () => 20, parseFile: fakeParseFile, fetchImpl: noFetch,
   });
   assert.equal(calls.filter((c) => c[1] === 'download').length, 20);
   assert.equal(result.downloaded.length, 20);
@@ -398,6 +399,7 @@ test('downloadSpotify usa "Singles" cuando el archivo no tiene álbum', async ()
     musicDir: tmp,
     scan: async () => 1,
     parseFile: async () => ({ common: { artist: 'Artista', title: 'Tema Suelto' } }),
+    fetchImpl: noFetch,
   });
   assert.deepEqual(result.downloaded, ['Artista/Singles/Tema Suelto.opus']);
   await fs.rm(tmp, { recursive: true, force: true });
@@ -411,6 +413,7 @@ test('downloadSpotify usa las carpetas del staging si no hay metadatos legibles'
     musicDir: tmp,
     scan: async () => 1,
     parseFile: async () => { throw new Error('sin tags'); },
+    fetchImpl: noFetch,
   });
   assert.deepEqual(result.downloaded, ['The Weeknd/After Hours/Blinding Lights.opus']);
   await fs.rm(tmp, { recursive: true, force: true });
@@ -478,6 +481,10 @@ function fakeMbFetch(data) {
   return async () => ({ ok: true, json: async () => data });
 }
 
+// Sin red: para que las pruebas de descarga no dependan de internet
+// (la búsqueda de portada usa el fetch global por defecto).
+const noFetch = async () => { throw new Error('sin red'); };
+
 const noSleep = async () => {};
 
 // Ejecutor falso que simula yt-dlp para un video sin metadatos reales:
@@ -495,6 +502,7 @@ function fakeYtDlpRunNoMeta() {
           title: 'Selena - Amor Prohibido (Official Video)',
           uploader: 'SelenaVEVO',
           channel: 'SelenaVEVO',
+          thumbnail: 'https://i.ytimg.com/vi/xxxx/hqdefault.jpg',
         }),
         stderr: '',
       };
@@ -578,6 +586,132 @@ test('downloadSpotify identifica por el nombre si el archivo no tiene metadatos'
   assert.deepEqual(result.downloaded, [
     'Selena/Dreaming Of You (30th AnniversaryRemastered 2025)/Amor Prohibido.opus',
   ]);
+  assert.equal(isDownloadBusy(), false);
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+// ---- Portada en el flujo de descarga (ver server/src/cover.js) ----
+
+// PNG 1x1 rojo.
+const PNG = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
+  0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+  0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb4, 0x00, 0x00, 0x00,
+  0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
+const DEEZER_SELENA = {
+  data: [{
+    title: 'Amor Prohibido',
+    title_short: 'Amor Prohibido',
+    artist: { name: 'Selena' },
+    album: {
+      title: 'Amor Prohibido',
+      cover_xl: 'https://cdn-images.dzcdn.net/images/cover/abc/1000x1000-000000-80-0-0.jpg',
+    },
+  }],
+};
+
+// Fetch falso que resuelve MusicBrainz, Deezer y la imagen de portada.
+function fakeCoverFetch() {
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(String(url));
+    if (String(url).includes('musicbrainz.org')) return { ok: true, json: async () => MB_SELENA };
+    if (String(url).includes('api.deezer.com')) return { ok: true, json: async () => DEEZER_SELENA };
+    if (String(url).includes('cdn-images.dzcdn.net')) {
+      return {
+        ok: true,
+        headers: { get: () => 'image/png' },
+        arrayBuffer: async () => PNG,
+      };
+    }
+    return { ok: false, json: async () => ({}) };
+  };
+  return { fetchImpl, urls };
+}
+
+test('downloadYouTube incrusta la portada de Deezer en el .opus', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
+  const { run, calls } = fakeYtDlpRunNoMeta();
+  const { fetchImpl } = fakeCoverFetch();
+  const result = await downloadYouTube(YOUTUBE_URL, {
+    run,
+    musicDir: tmp,
+    scan: async () => 1,
+    fetchImpl,
+    sleep: noSleep,
+    startLyricsJob: () => {},
+  });
+  assert.deepEqual(result.downloaded, [
+    'Selena/Dreaming Of You (30th AnniversaryRemastered 2025)/Amor Prohibido.opus',
+  ]);
+  // ffmpeg recibió la portada (METADATA_BLOCK_PICTURE) además del etiquetado.
+  const embedCall = calls.find((c) => c.some((a) => String(a).startsWith('METADATA_BLOCK_PICTURE=')));
+  assert.ok(embedCall, 'se llamó a ffmpeg para incrustar la portada');
+  const stat = await fs.stat(path.join(
+    tmp, 'Selena', 'Dreaming Of You (30th AnniversaryRemastered 2025)', 'Amor Prohibido.opus',
+  ));
+  assert.equal(stat.isFile(), true);
+  assert.equal(isDownloadBusy(), false);
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+test('downloadYouTube sigue funcionando si no hay portada en ningún lado', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
+  const { run, calls } = fakeYtDlpRunNoMeta();
+  // MusicBrainz y Deezer vacíos, miniatura inexistente.
+  const fetchImpl = async (url) => {
+    if (String(url).includes('musicbrainz.org')) return { ok: true, json: async () => ({ recordings: [] }) };
+    if (String(url).includes('api.deezer.com')) return { ok: true, json: async () => ({ data: [] }) };
+    if (String(url).includes('itunes.apple.com')) return { ok: true, json: async () => ({ results: [] }) };
+    return { ok: false };
+  };
+  const result = await downloadYouTube(YOUTUBE_URL, {
+    run,
+    musicDir: tmp,
+    scan: async () => 1,
+    fetchImpl,
+    sleep: noSleep,
+    startLyricsJob: () => {},
+  });
+  assert.deepEqual(result.downloaded, ['Selena/Singles/Amor Prohibido.opus']);
+  assert.equal(calls.some((c) => c.some((a) => String(a).startsWith('METADATA_BLOCK_PICTURE='))), false);
+  assert.equal(isDownloadBusy(), false);
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+test('downloadSpotify no sobreescribe la portada que ya trae el archivo', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
+  const { run, calls } = fakeSpotdlRun(oneSpotifySong());
+  const fetchedUrls = [];
+  const fetchImpl = async (url) => {
+    fetchedUrls.push(String(url));
+    return { ok: false };
+  };
+  const result = await downloadSpotify(SPOTIFY_URL, {
+    run,
+    musicDir: tmp,
+    scan: async () => 1,
+    // El archivo ya trae portada embebida (la de Spotify).
+    parseFile: async () => ({
+      common: {
+        artist: 'The Weeknd',
+        album: 'After Hours',
+        title: 'Blinding Lights',
+        picture: [{ data: PNG, format: 'image/png' }],
+      },
+    }),
+    fetchImpl,
+    sleep: noSleep,
+    startLyricsJob: () => {},
+  });
+  assert.deepEqual(result.downloaded, ['The Weeknd/After Hours/Blinding Lights.opus']);
+  // Ni se buscó portada (Deezer/iTunes) ni se llamó a ffmpeg para incrustarla.
+  assert.equal(fetchedUrls.some((u) => u.includes('deezer.com') || u.includes('itunes.apple.com')), false);
+  assert.equal(calls.some((c) => c.some((a) => String(a).startsWith('METADATA_BLOCK_PICTURE='))), false);
   assert.equal(isDownloadBusy(), false);
   await fs.rm(tmp, { recursive: true, force: true });
 });

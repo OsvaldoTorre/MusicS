@@ -8,7 +8,9 @@
 // biblioteca para que aparezcan en MusicS. Antes de guardar, los
 // metadatos se enriquecen (ver server/src/enrich.js): parseo
 // "Artista - Título" y álbum por MusicBrainz, y el archivo se etiqueta
-// con ffmpeg; al terminar se arranca la búsqueda de letras para que las
+// con ffmpeg; la portada se busca en Deezer/iTunes o se usa la
+// miniatura del video (ver server/src/cover.js) y se incrusta en el
+// .opus; al terminar se arranca la búsqueda de letras para que las
 // canciones nuevas entren en el flujo de letras (lrclib).
 //
 // Limitaciones:
@@ -34,6 +36,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { enrichItem, tagOpusFile } from './enrich.js';
+import { findCover, embedCover } from './cover.js';
 
 // scanLibrary se importa de forma perezosa (solo cuando hace falta y no
 // se inyectó otro en deps): así este módulo se puede probar sin cargar
@@ -207,12 +210,15 @@ async function resolveItems(url, run, ytDlp) {
     // metadatos de YouTube Music; si no, el artista es el canal y el
     // álbum queda en null. `artistFromChannel` le dice al
     // enriquecimiento que ese artista no es un metadato real y que
-    // puede reemplazarlo parseando "Artista - Título".
+    // puede reemplazarlo parseando "Artista - Título". `thumbnail` es
+    // la miniatura del video: último recurso para la portada si
+    // Deezer/iTunes no devuelven la carátula oficial (ver cover.js).
     return [{
       title: meta.title || meta.id || 'Sin título',
       artist: meta.artist || meta.uploader || meta.channel || null,
       artistFromChannel: !meta.artist,
       album: meta.album || null,
+      thumbnail: typeof meta.thumbnail === 'string' ? meta.thumbnail : null,
       url,
     }];
   }
@@ -233,6 +239,7 @@ async function resolveItems(url, run, ytDlp) {
     artist: entry.uploader || entry.channel || data.uploader || data.channel || null,
     artistFromChannel: true,
     album,
+    thumbnail: typeof entry.thumbnail === 'string' ? entry.thumbnail : null,
     url: entry.id ? `https://www.youtube.com/watch?v=${entry.id}` : (entry.url || url),
   }));
 }
@@ -256,7 +263,7 @@ async function uniqueOutPath(dir, baseName) {
   }
 }
 
-async function downloadItem(item, musicDir, run, ytDlp, ffmpeg = 'ffmpeg') {
+async function downloadItem(item, musicDir, run, ytDlp, ffmpeg = 'ffmpeg', cover = null) {
   const artistDir = await findExistingDir(musicDir, sanitizeName(item.artist || 'Sin artista'));
   const albumDir = await findExistingDir(artistDir, sanitizeName(item.album || 'Singles'));
   try {
@@ -295,6 +302,11 @@ async function downloadItem(item, musicDir, run, ytDlp, ffmpeg = 'ffmpeg') {
   // Si el etiquetado falla, la descarga igual sirve: solo se pierde la
   // info (tagOpusFile nunca lanza).
   await tagOpusFile(file, { title: item.title, artist: item.artist, album: item.album }, run, ffmpeg);
+  // La portada (Deezer/iTunes o la miniatura del video) se incrusta
+  // después del etiquetado, que limpia los metadatos: así no se
+  // pierde. Sin portada, la canción queda con el placeholder.
+  // (embedCover nunca lanza.)
+  if (cover) await embedCover(file, cover, run, ffmpeg);
   return path.relative(musicDir, file).split(path.sep).join('/');
 }
 
@@ -326,16 +338,27 @@ async function downloadYouTubeItems(resolveItemsFn, deps = {}) {
     // "Artista - Título" y álbum por MusicBrainz, antes de decidir las
     // carpetas. Nunca falla la descarga: si no se identifica nada, el
     // ítem queda como lo resolvió yt-dlp.
+    const fetchImpl = deps.fetchImpl || deps.fetch || globalThis.fetch;
     const enriched = [];
     for (const item of items) {
-      enriched.push(await enrichItem(item, {
-        fetchImpl: deps.fetchImpl || deps.fetch || globalThis.fetch,
+      const done = await enrichItem(item, {
+        fetchImpl,
         sleep: deps.sleep,
-      }));
+      });
+      // Portada (ver server/src/cover.js): Deezer, iTunes o la
+      // miniatura del video. Nunca falla la descarga: si no hay
+      // portada, el ítem queda sin ella (placeholder).
+      const cover = await findCover({
+        artist: done.artist,
+        title: done.title,
+        album: done.album,
+        thumbnailUrl: item.thumbnail || null,
+      }, { fetchImpl });
+      enriched.push({ ...done, cover });
     }
     const downloaded = [];
     for (const item of enriched) {
-      downloaded.push(await downloadItem(item, musicDir, run, ytDlp, ffmpeg));
+      downloaded.push(await downloadItem(item, musicDir, run, ytDlp, ffmpeg, item.cover || null));
     }
     const tracks = await scan();
     // Las canciones nuevas ya tienen artista y título: arrancar la
@@ -367,6 +390,7 @@ async function resolveSearchItem(query, run, ytDlp) {
     artist: meta.artist || meta.uploader || meta.channel || null,
     artistFromChannel: !meta.artist,
     album: meta.album || null,
+    thumbnail: typeof meta.thumbnail === 'string' ? meta.thumbnail : null,
     url,
   }];
 }
@@ -505,6 +529,18 @@ async function moveStagedFile(stagedPath, stagingDir, musicDir, parseFile, enric
   // de moverlo para que el escaneo lo lea con artista y álbum.
   if (enriched && (enriched.artist || enriched.album) && enrichDeps.run) {
     await tagOpusFile(stagedPath, { title, artist, album }, enrichDeps.run, enrichDeps.ffmpeg || 'ffmpeg');
+  }
+  // Portada (ver server/src/cover.js): solo si se pudo leer los
+  // metadatos y el archivo NO trae portada embebida (spotdl suele
+  // traer la de Spotify; no se sobreescribe). Si no se pudieron leer
+  // los metadatos no se busca portada: no se sabe si ya hay una.
+  // (findCover/embedCover nunca lanzan.)
+  const hasPicture = Array.isArray(common?.picture) && common.picture.length > 0;
+  if (common !== null && !hasPicture && enrichDeps.run) {
+    const cover = await findCover({ artist, title, album, thumbnailUrl: null }, {
+      fetchImpl: enrichDeps.fetchImpl || globalThis.fetch,
+    });
+    if (cover) await embedCover(stagedPath, cover, enrichDeps.run, enrichDeps.ffmpeg || 'ffmpeg');
   }
   await fs.rename(stagedPath, file);
   return path.relative(musicDir, file).split(path.sep).join('/');

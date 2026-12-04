@@ -443,6 +443,27 @@ coincidencia en MusicBrainz), la descarga **no falla**: la canción se
 guarda como antes, con el artista del canal o "Sin artista" y la
 carpeta "Singles".
 
+### De dónde sale la portada
+
+Las descargas de YouTube llegan sin carátula embebida, así que la
+canción aparecía con el placeholder. Después de identificar artista y
+título, el servidor busca la portada en este orden:
+
+1. **Deezer**: la carátula oficial del álbum (`cover_xl`) buscando por
+   artista + título en la API de Deezer (gratuita, sin clave).
+2. **iTunes Search**: la portada oficial a 600x600 buscando por
+   artista + título (API gratuita, sin clave).
+3. **Miniatura del video de YouTube**: último recurso; es un fotograma
+   del video, no la carátula del álbum.
+
+La imagen se incrusta en el `.opus` con ffmpeg, sin recodificar el
+audio (como `METADATA_BLOCK_PICTURE` en el comentario Vorbis: un
+flujo de vídeo no funciona en Ogg), así `GET /api/cover/:id` la
+devuelve y se ve en tarjetas, reproductor y karaoke. Las descargas de
+spotdl que ya traen la portada de Spotify no se tocan. Si ninguna
+fuente da portada, la descarga igual funciona y la canción queda con
+el placeholder.
+
 - **yt-dlp (YouTube)**: descarga el audio del video de YouTube con
   `yt-dlp` + `ffmpeg`. Acepta links de `youtube.com`,
   `www.youtube.com`, `music.youtube.com`, `youtu.be` y sus subdominios.
