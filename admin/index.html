@@ -5,47 +5,331 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MusicS · Administración</title>
 <style>
-  body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 24px; }
-  h1 { margin-top: 0; font-size: 22px; }
-  .card { background: #1c1c1c; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
-  input { background: #2a2a2a; border: 1px solid #333; color: #eee; padding: 8px; border-radius: 6px; margin: 4px; }
-  button { background: #7c4dff; color: #fff; border: 0; padding: 8px 12px; border-radius: 6px; cursor: pointer; margin: 2px; }
-  button.danger { background: #c62828; }
-  button.ghost { background: #333; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; padding: 8px; border-bottom: 1px solid #2a2a2a; }
-  .vencida { color: #ff6b6b; }
-  .activa { color: #7cfc7c; }
-  .hidden { display: none; }
-  #msg { color: #ffb74d; min-height: 20px; }
+  :root {
+    --bg: #121216;
+    --surface: #23232e;
+    --surface-2: #2c2c38;
+    --border: #35353f;
+    --text: #f5f5f7;
+    --muted: #a9a9b8;
+    --accent: #a238ff;
+    --accent-hover: #b45cff;
+    --pink: #ef5466;
+    --green: #3ecf6e;
+    --amber: #ffb020;
+    --radius: 16px;
+    --radius-sm: 12px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  h2 { margin: 0 0 12px; font-size: 16px; font-weight: 700; }
+  p { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 0 0 8px; }
+  .hidden { display: none !important; }
+
+  /* ---------- Cabecera ---------- */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 16px; margin-bottom: 20px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 44px; height: 44px; border-radius: var(--radius-sm);
+    background: linear-gradient(135deg, var(--accent), var(--pink));
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .logo svg { width: 24px; height: 24px; fill: #fff; }
+  .brand small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+
+  /* ---------- Tarjetas ---------- */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+
+  /* ---------- Resumen ---------- */
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .stat {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    display: flex; align-items: center; gap: 14px;
+  }
+  .stat .icon {
+    width: 42px; height: 42px; border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .stat .icon svg { width: 22px; height: 22px; fill: var(--accent); }
+  .stat.warn .icon svg { fill: var(--amber); }
+  .stat .num { font-size: 24px; font-weight: 700; line-height: 1.1; }
+  .stat .label { color: var(--muted); font-size: 13px; margin-top: 2px; }
+
+  /* ---------- Formularios y botones ---------- */
+  input, select {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    margin: 4px;
+    font: inherit;
+    font-size: 14px;
+  }
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+  input::placeholder { color: var(--muted); }
+  button {
+    background: var(--accent);
+    color: #fff;
+    border: 0;
+    padding: 10px 16px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    margin: 2px;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  button:hover { background: var(--accent-hover); }
+  button:disabled { opacity: 0.55; cursor: wait; }
+  button.danger { background: var(--pink); }
+  button.danger:hover { background: #f46a7a; }
+  button.ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+  button.ghost:hover { background: #383844; }
+  button svg { width: 16px; height: 16px; fill: currentColor; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+
+  /* ---------- Tabla ---------- */
+  .table-wrap { overflow-x: auto; margin: 0 -4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+  tbody tr:hover { background: var(--surface-2); }
+  tbody tr:last-child td { border-bottom: 0; }
+  .pill {
+    display: inline-block; padding: 3px 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 600;
+  }
+  .pill.activa { background: rgba(62, 207, 110, 0.15); color: var(--green); }
+  .pill.vencida { background: rgba(239, 84, 102, 0.15); color: var(--pink); }
+  .empty { color: var(--muted); text-align: center; padding: 20px 8px !important; }
+
+  /* ---------- Mensajes y ayuda ---------- */
+  #msg, #loginMsg { color: var(--amber); min-height: 20px; font-size: 14px; }
+  #msg:empty, #loginMsg:empty { min-height: 0; }
+  #dlStatus, #lyricsStatus, #reqStatus { color: var(--amber); min-height: 20px; }
+  #dlStatus:empty, #lyricsStatus:empty, #reqStatus:empty { min-height: 0; }
+  #dlList, #lyricsList, #reqList { list-style: none; margin: 8px 0 0; padding: 0; font-size: 14px; }
+  #dlList li, #lyricsList li, #reqList li {
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border);
+    word-break: break-all;
+  }
+  #dlList li:last-child, #lyricsList li:last-child, #reqList li:last-child { border-bottom: 0; }
+  .help { border-left: 3px solid var(--accent); }
+  .help code {
+    display: block;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    margin: 10px 0 4px;
+    font-size: 13px;
+    color: var(--text);
+    overflow-x: auto;
+    white-space: pre;
+  }
+  .help strong { color: var(--text); }
+
+  /* ---------- Login ---------- */
+  .login-wrap {
+    min-height: 80vh;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .login-card { width: 100%; max-width: 360px; text-align: center; }
+  .login-card .logo { margin: 0 auto 16px; width: 56px; height: 56px; }
+  .login-card .logo svg { width: 30px; height: 30px; }
+  .login-card input { display: block; width: calc(100% - 8px); margin: 6px 4px; }
+  .login-card button { width: calc(100% - 8px); justify-content: center; margin-top: 10px; }
+  .login-card p { margin-top: 12px; }
+
+  @media (max-width: 560px) {
+    .wrap { padding: 16px 12px 32px; }
+    .card { padding: 16px; }
+  }
 </style>
 </head>
 <body>
 
-<div id="login" class="card" style="max-width:320px">
-  <h1>Entrar</h1>
-  <input id="lu" placeholder="Usuario"><br>
-  <input id="lp" type="password" placeholder="Contraseña"><br>
-  <button id="btnLogin">Entrar</button>
+<!-- ============ Login ============ -->
+<div id="login" class="login-wrap">
+  <div class="card login-card">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>
+    </div>
+    <h1>MusicS · Administración</h1>
+    <p>Entrá con tu cuenta de administrador.</p>
+    <input id="lu" placeholder="Usuario" autocomplete="username">
+    <input id="lp" type="password" placeholder="Contraseña" autocomplete="current-password">
+    <button id="btnLogin">Entrar</button>
+    <div id="loginMsg" role="status" aria-live="polite"></div>
+  </div>
 </div>
 
-<div id="panel" class="hidden">
-  <h1>Usuarios</h1>
-  <div class="card">
-    <input id="nu" placeholder="Nuevo usuario">
-    <input id="np" type="password" placeholder="Contraseña">
-    <input id="nd" type="number" value="30" min="0" style="width:70px"> días
-    <button id="btnCreate">Crear</button>
-    <button class="ghost" id="btnScan">Escanear biblioteca</button>
-    <button class="ghost" id="btnLogout">Salir</button>
-  </div>
-  <div class="card">
-    <table>
-      <thead><tr><th>Usuario</th><th>Rol</th><th>Vence</th><th>Estado</th><th>Acciones</th></tr></thead>
-      <tbody id="rows"></tbody>
-    </table>
-  </div>
-  <div id="msg"></div>
+<!-- ============ Panel ============ -->
+<div id="panel" class="wrap hidden">
+  <header>
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>
+      </div>
+      <div>
+        <h1>Administración</h1>
+        <small>Usuarios, biblioteca y estado de MusicS</small>
+      </div>
+    </div>
+    <button class="ghost" id="btnBackToApp" title="Volver a la app de MusicS">‹ Volver a MusicS</button>
+    <button class="ghost" id="btnLogout">
+      <svg viewBox="0 0 24 24"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg>
+      Salir
+    </button>
+  </header>
+
+  <!-- Resumen -->
+  <section class="stats" aria-label="Resumen">
+    <div class="stat">
+      <div class="icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h9v-2.5c0-.85.33-1.62.85-2.24C6.99 14.1 6.08 13 8 13zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+      </div>
+      <div><div class="num" id="statTotal">—</div><div class="label">Usuarios totales</div></div>
+    </div>
+    <div class="stat">
+      <div class="icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+      </div>
+      <div><div class="num" id="statActive">—</div><div class="label">Usuarios activos</div></div>
+    </div>
+    <div class="stat warn">
+      <div class="icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm4.2 14.2L11 13V7h1.5v5.2l4.5 2.7z"/></svg>
+      </div>
+      <div><div class="num" id="statExpiring">—</div><div class="label">Por vencer en 7 días</div></div>
+    </div>
+    <div class="stat">
+      <div class="icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>
+      </div>
+      <div><div class="num" id="statTracks">—</div><div class="label">Canciones en la biblioteca</div></div>
+    </div>
+  </section>
+
+  <div id="msg" role="status" aria-live="polite"></div>
+
+  <!-- Crear usuario -->
+  <section class="card">
+    <h2>Crear usuario</h2>
+    <div class="row">
+      <input id="nu" placeholder="Nuevo usuario" autocomplete="off">
+      <input id="np" type="password" placeholder="Contraseña" autocomplete="new-password">
+      <input id="nd" type="number" value="30" min="0" style="width:80px" aria-label="Días de vigencia"> días
+      <button id="btnCreate">
+        <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+        Crear
+      </button>
+    </div>
+  </section>
+
+  <!-- Descargar música -->
+  <section class="card">
+    <h2>Descargar música</h2>
+    <p>Pegá el link de una canción, álbum o playlist de YouTube o de Spotify. Se descarga como Opus a 192 kbps y se guarda en la biblioteca como <strong>Artista / Álbum / Canción.opus</strong>. Puede tardar varios minutos; solo se puede hacer una descarga a la vez (máximo 20 canciones por playlist). La descarga corre en segundo plano: podés cerrar esta página, sigue en el servidor y el progreso se ve acá.</p>
+    <p><strong>Usala solo para contenido propio o con licencia.</strong> Descargar música con derechos puede violar los términos de servicio de YouTube o Spotify.</p>
+    <div class="row">
+      <input id="dlUrl" placeholder="https://www.youtube.com/watch?v=… o https://open.spotify.com/track/…" autocomplete="off" style="flex:1; min-width:220px">
+      <select id="dlTool" aria-label="Herramienta de descarga">
+        <option value="yt-dlp">yt-dlp (YouTube)</option>
+        <option value="spotdl">spotdl (Spotify)</option>
+      </select>
+      <button id="btnDownload">
+        <svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+        Descargar
+      </button>
+    </div>
+    <p id="dlStatus" role="status" aria-live="polite"></p>
+    <ul id="dlList"></ul>
+  </section>
+
+  <!-- Solicitudes de descarga -->
+  <section class="card">
+    <h2>Solicitudes de descarga</h2>
+    <p>Los usuarios piden canciones que no están en la biblioteca. Aprobá solo las que quieras descargar: al aprobar, la descarga arranca en segundo plano como Opus a 192 kbps y la canción aparece tras el escaneo. Mientras una solicitud está pendiente no se descarga nada.</p>
+    <p id="reqStatus" role="status" aria-live="polite"></p>
+    <ul id="reqList"></ul>
+  </section>
+
+  <!-- Biblioteca -->
+  <section class="card">
+    <h2>Biblioteca</h2>
+    <p>Escanea la carpeta de música: agrega las canciones nuevas, actualiza sus metadatos y elimina de la base las que ya no están en disco.</p>
+    <div class="row">
+      <button class="ghost" id="btnScan">
+        <svg viewBox="0 0 24 24"><path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08a6 6 0 1 1-1.41-6.24L13 11h7V4z"/></svg>
+        Escanear biblioteca
+      </button>
+    </div>
+  </section>
+
+  <!-- Letras sincronizadas (LRC) -->
+  <section class="card">
+    <h2>Letras sincronizadas (LRC)</h2>
+    <p>Busca en lrclib (gratis y sin clave) la letra sincronizada de las canciones que todavía no tienen un archivo .lrc junto al audio. Si la encuentra, la guarda como <strong>Canción.lrc</strong> junto al archivo y la letra aparece en el karaoke. Si no la encuentra, la canción queda pendiente, sin cambios. Corre en segundo plano, una canción por vez con una pausa de un segundo entre peticiones.</p>
+    <div class="row">
+      <button class="ghost" id="btnLyrics">
+        <svg viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>
+        Buscar letras faltantes
+      </button>
+    </div>
+    <p id="lyricsStatus" role="status" aria-live="polite"></p>
+    <ul id="lyricsList"></ul>
+  </section>
+
+  <!-- Usuarios -->
+  <section class="card">
+    <h2>Usuarios</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Usuario</th><th>Rol</th><th>Vence</th><th>Estado</th><th>Acciones</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Ayuda: permisos -->
+  <section class="card help">
+    <h2>¿El escaneo falla?</h2>
+    <p><strong>Si el escaneo devuelve “attempt to write a readonly database”</strong>, es un problema de permisos: el contenedor del servidor corre como usuario sin privilegios (UID 10001) y la carpeta <code>./data</code> no le pertenece, así que no puede escribir la base de datos.</p>
+    <p>Arreglo (en el servidor, dentro de la carpeta del proyecto):</p>
+    <code>docker compose down &amp;&amp; sudo chown -R 10001:10001 data &amp;&amp; docker compose up -d --build</code>
+    <p>Después de eso, volvé a presionar “Escanear biblioteca”.</p>
+  </section>
 </div>
 
 <script>
@@ -69,10 +353,10 @@ function fecha(ts) {
 function estado(u) {
   const s = document.createElement('span');
   if (!u.expires_at || u.expires_at >= Date.now()) {
-    s.className = 'activa';
+    s.className = 'pill activa';
     s.textContent = 'Activa';
   } else {
-    s.className = 'vencida';
+    s.className = 'pill vencida';
     s.textContent = 'Vencida';
   }
   return s;
@@ -86,10 +370,43 @@ function boton(texto, clase, fn) {
   return b;
 }
 
+function actualizarResumen(users) {
+  const ahora = Date.now();
+  const en7dias = ahora + 7 * 24 * 60 * 60 * 1000;
+  const activos = users.filter((u) => !u.expires_at || u.expires_at >= ahora).length;
+  const porVencer = users.filter(
+    (u) => u.expires_at && u.expires_at >= ahora && u.expires_at <= en7dias,
+  ).length;
+  $('statTotal').textContent = users.length;
+  $('statActive').textContent = activos;
+  $('statExpiring').textContent = porVencer;
+}
+
+async function actualizarCanciones() {
+  try {
+    const tracks = await api('/tracks');
+    $('statTracks').textContent = Array.isArray(tracks) ? tracks.length : '—';
+  } catch (e) {
+    $('statTracks').textContent = '—';
+  }
+}
+
 async function cargar() {
   const users = await api('/admin/users');
+  actualizarResumen(users);
+  actualizarCanciones();
   const rows = $('rows');
   rows.textContent = '';
+  if (users.length === 0) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 5;
+    td.className = 'empty';
+    td.textContent = 'Todavía no hay usuarios.';
+    tr.append(td);
+    rows.append(tr);
+    return;
+  }
   for (const u of users) {
     const tr = document.createElement('tr');
     // Todo se inserta con textContent / createElement, nunca con innerHTML:
@@ -144,6 +461,80 @@ function mostrar() {
   $('login').classList.add('hidden');
   $('panel').classList.remove('hidden');
   cargar().catch((e) => msg('Error: ' + e.message));
+  cargarSolicitudes();
+  // Si hay una búsqueda de letras en curso (o terminó antes), se
+  // muestra su progreso y se sigue encuestando mientras corra.
+  consultarEstadoLetras();
+  iniciarEncuestaLetras();
+  // Igual para las descargas: si hay un trabajo en curso (o terminó
+  // antes), se muestra su progreso y se sigue encuestando mientras corra.
+  consultarEstadoDescarga();
+  iniciarEncuestaDescarga();
+}
+
+// ---------- Solicitudes de descarga ----------
+// Todo se muestra con textContent / createElement, nunca con innerHTML.
+const REQ_STATUS_LABELS = {
+  pending: 'Pendiente',
+  approved: 'Aprobada, descargando…',
+  rejected: 'Rechazada',
+  done: 'Lista',
+  failed: 'Falló',
+};
+
+async function cargarSolicitudes() {
+  const list = $('reqList');
+  list.textContent = '';
+  let reqs;
+  try {
+    reqs = await api('/admin/download-requests');
+  } catch (e) {
+    $('reqStatus').textContent = 'Error al cargar las solicitudes: ' + e.message;
+    return;
+  }
+  const pendientes = reqs.filter((r) => r.status === 'pending');
+  $('reqStatus').textContent = pendientes.length === 0
+    ? 'No hay solicitudes pendientes.'
+    : pendientes.length + (pendientes.length === 1 ? ' solicitud pendiente.' : ' solicitudes pendientes.');
+  if (reqs.length === 0) {
+    const li = document.createElement('li');
+    li.textContent = 'Todavía no hay solicitudes.';
+    list.append(li);
+    return;
+  }
+  for (const r of reqs) {
+    const li = document.createElement('li');
+    const who = document.createElement('strong');
+    who.textContent = r.username;
+    li.append(who, document.createTextNode(' pidió "' + r.query + '" · ' + r.tool + ' · '
+      + fecha(r.created_at) + ' · ' + (REQ_STATUS_LABELS[r.status] || r.status)
+      + (r.status === 'failed' && r.error ? ' · ' + r.error : '')));
+    if (r.status === 'pending') {
+      li.append(
+        boton('Aprobar', '', () => decidirSolicitud(r.id, 'approve')),
+        boton('Rechazar', 'ghost', () => decidirSolicitud(r.id, 'reject')),
+      );
+    }
+    list.append(li);
+  }
+}
+
+async function decidirSolicitud(id, accion) {
+  try {
+    await api('/admin/download-requests/' + id + '/' + accion, { method: 'POST' });
+    msg(accion === 'approve'
+      ? 'Solicitud aprobada: la descarga arrancó en segundo plano.'
+      : 'Solicitud rechazada.');
+    await cargarSolicitudes();
+    // Al aprobar, la descarga arranca: se sigue su progreso en la
+    // sección "Descargar música" y la lista se actualiza al terminar.
+    if (accion === 'approve') {
+      iniciarEncuestaDescarga();
+      consultarEstadoDescarga();
+    }
+  } catch (e) {
+    msg('Error: ' + e.message);
+  }
 }
 
 $('btnLogin').onclick = async () => {
@@ -155,9 +546,13 @@ $('btnLogin').onclick = async () => {
     if (u.role !== 'admin') throw new Error('solo administradores');
     mostrar();
   } catch (e) {
-    msg('Error: ' + e.message);
+    $('loginMsg').textContent = 'Error: ' + e.message;
   }
 };
+
+// Entrar con Enter desde el formulario de login
+$('lp').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnLogin').click(); });
+$('lu').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnLogin').click(); });
 
 $('btnCreate').onclick = () => accion(
   () => api('/admin/users', {
@@ -172,12 +567,224 @@ $('btnCreate').onclick = () => accion(
 );
 
 $('btnScan').onclick = async () => {
+  const btn = $('btnScan');
+  btn.disabled = true;
+  msg('Escaneando biblioteca…');
   try {
     const r = await api('/admin/scan', { method: 'POST' });
-    msg('Canciones encontradas: ' + r.tracks);
+    msg('Escaneo completo. Canciones encontradas: ' + r.tracks);
+    await actualizarCanciones();
   } catch (e) {
-    msg('Error: ' + e.message);
+    msg('Error al escanear: ' + e.message);
+  } finally {
+    btn.disabled = false;
   }
+};
+
+// ---------- Letras sincronizadas (LRC) ----------
+// El progreso se consulta cada 2 segundos mientras el trabajo corre.
+// Todo se muestra con textContent / createElement, nunca con innerHTML.
+let lyricsTimer = null;
+
+function estadoLetras(s) {
+  if (s.status === 'running') return 'buscando…';
+  if (s.status === 'done') return 'terminado';
+  if (s.status === 'error') return 'terminó con error';
+  return 'sin iniciar';
+}
+
+function mostrarProgresoLetras(s) {
+  const list = $('lyricsList');
+  list.textContent = '';
+  // Sin trabajo previo no hay nada que mostrar.
+  if (!s.startedAt) {
+    $('lyricsStatus').textContent = '';
+    $('btnLyrics').disabled = false;
+    return;
+  }
+  const items = [
+    'Estado: ' + estadoLetras(s),
+    'Total: ' + s.total,
+    'Procesadas: ' + s.processed,
+    'Encontradas: ' + s.found,
+    'No encontradas: ' + s.notFound,
+    'Errores: ' + s.errors,
+  ];
+  if (s.current) items.push('Canción actual: ' + s.current);
+  for (const text of items) {
+    const li = document.createElement('li');
+    li.textContent = text;
+    list.append(li);
+  }
+  $('btnLyrics').disabled = s.status === 'running';
+  if (s.status === 'done') {
+    $('lyricsStatus').textContent = 'Búsqueda terminada: ' + s.found + ' encontradas, '
+      + s.notFound + ' no encontradas, ' + s.errors + ' errores.';
+  } else if (s.status === 'error') {
+    $('lyricsStatus').textContent = 'La búsqueda terminó con un error. Revisá el log del servidor.';
+  } else if (s.status === 'running') {
+    $('lyricsStatus').textContent = 'Buscando letras… ' + s.processed + ' de ' + s.total + '.';
+  } else {
+    $('lyricsStatus').textContent = '';
+  }
+}
+
+function pararEncuestaLetras() {
+  if (lyricsTimer) {
+    clearInterval(lyricsTimer);
+    lyricsTimer = null;
+  }
+}
+
+async function consultarEstadoLetras() {
+  try {
+    const s = await api('/admin/lyrics/status');
+    mostrarProgresoLetras(s);
+    if (s.status === 'running') return;
+    pararEncuestaLetras();
+    if (s.status === 'done') await actualizarCanciones();
+  } catch (e) {
+    pararEncuestaLetras();
+    $('lyricsStatus').textContent = 'Error al consultar el progreso: ' + e.message;
+  }
+}
+
+function iniciarEncuestaLetras() {
+  pararEncuestaLetras();
+  lyricsTimer = setInterval(consultarEstadoLetras, 2000);
+}
+
+$('btnLyrics').onclick = async () => {
+  const btn = $('btnLyrics');
+  btn.disabled = true;
+  $('lyricsStatus').textContent = 'Buscando letras faltantes…';
+  try {
+    const s = await api('/admin/lyrics/fetch', { method: 'POST' });
+    mostrarProgresoLetras(s);
+    iniciarEncuestaLetras();
+  } catch (e) {
+    // 409: ya hay una búsqueda en curso; se muestra su progreso igual.
+    if (/en curso/.test(e.message)) {
+      $('lyricsStatus').textContent = 'Ya hay una búsqueda en curso.';
+      iniciarEncuestaLetras();
+      consultarEstadoLetras();
+    } else {
+      $('lyricsStatus').textContent = 'Error: ' + e.message;
+      btn.disabled = false;
+    }
+  }
+};
+
+// ---------- Descarga en segundo plano ----------
+// El POST /api/admin/download responde 202 de inmediato (antes era
+// síncrono y el nginx cortaba a los 60 s con 504). El progreso se
+// consulta cada 2 segundos mientras el trabajo corre, igual que las
+// letras. Todo se muestra con textContent / createElement, nunca con innerHTML.
+let downloadTimer = null;
+
+function mostrarProgresoDescarga(s) {
+  const list = $('dlList');
+  // Sin trabajo previo no hay nada que mostrar.
+  if (!s.id) {
+    $('dlStatus').textContent = '';
+    list.textContent = '';
+    $('btnDownload').disabled = false;
+    return;
+  }
+  $('btnDownload').disabled = s.status === 'running';
+  list.textContent = '';
+  for (const file of s.downloaded || []) {
+    const li = document.createElement('li');
+    li.textContent = file;
+    list.append(li);
+  }
+  if (s.status === 'running') {
+    $('dlStatus').textContent = 'Descargando… ' + s.done + ' de ' + (s.total || '?')
+      + (s.current ? ' · ' + s.current : '')
+      + '. Podés cerrar esta página: la descarga sigue en el servidor.';
+  } else if (s.status === 'done') {
+    $('dlStatus').textContent = 'Descarga completa: ' + s.downloaded.length
+      + (s.downloaded.length === 1 ? ' canción. ' : ' canciones. ')
+      + 'Biblioteca: ' + (s.tracks ?? '—') + ' canciones.';
+  } else if (s.status === 'failed') {
+    $('dlStatus').textContent = 'Error al descargar: ' + (s.error || 'la descarga falló');
+  }
+}
+
+function pararEncuestaDescarga() {
+  if (downloadTimer) {
+    clearInterval(downloadTimer);
+    downloadTimer = null;
+  }
+}
+
+async function consultarEstadoDescarga() {
+  try {
+    const s = await api('/admin/download/status');
+    mostrarProgresoDescarga(s);
+    if (s.status === 'running') return;
+    pararEncuestaDescarga();
+    // Al terminar (bien o mal), la lista de solicitudes y el contador
+    // de canciones se actualizan: la solicitud aprobada pasa a Lista o
+    // a Falló con su error.
+    if (s.id) {
+      await cargarSolicitudes();
+      await actualizarCanciones();
+    }
+  } catch (e) {
+    pararEncuestaDescarga();
+    $('dlStatus').textContent = 'Error al consultar el progreso: ' + e.message;
+  }
+}
+
+function iniciarEncuestaDescarga() {
+  pararEncuestaDescarga();
+  downloadTimer = setInterval(consultarEstadoDescarga, 2000);
+}
+
+// La herramienta se auto-selecciona según el link pegado.
+$('dlUrl').addEventListener('input', () => {
+  const url = $('dlUrl').value.toLowerCase();
+  if (url.includes('spotify.com')) $('dlTool').value = 'spotdl';
+  else if (url.includes('youtube.com') || url.includes('youtu.be')) $('dlTool').value = 'yt-dlp';
+});
+
+$('btnDownload').onclick = async () => {
+  const btn = $('btnDownload');
+  const url = $('dlUrl').value.trim();
+  if (!url) {
+    $('dlStatus').textContent = 'Pegá primero el link de YouTube o de Spotify.';
+    return;
+  }
+  btn.disabled = true;
+  $('dlStatus').textContent = 'Iniciando descarga…';
+  $('dlList').textContent = '';
+  try {
+    // 202 de inmediato: la descarga corre en segundo plano y el
+    // progreso se sigue por polling, sin quedarse esperando.
+    const r = await api('/admin/download', {
+      method: 'POST',
+      body: JSON.stringify({ url, tool: $('dlTool').value }),
+    });
+    $('dlUrl').value = '';
+    mostrarProgresoDescarga(r.job);
+    iniciarEncuestaDescarga();
+  } catch (e) {
+    // 409: ya hay una descarga en curso; se muestra su progreso igual.
+    if (/en curso/.test(e.message)) {
+      $('dlStatus').textContent = 'Ya hay una descarga en curso.';
+      iniciarEncuestaDescarga();
+      consultarEstadoDescarga();
+    } else {
+      $('dlStatus').textContent = 'Error al descargar: ' + e.message;
+      btn.disabled = false;
+    }
+  }
+};
+
+// Volver a la app: el panel vive en :8081 y la app en :8080 del mismo servidor.
+$('btnBackToApp').onclick = () => {
+  location.href = location.protocol + '//' + location.hostname + ':8080/';
 };
 
 $('btnLogout').onclick = async () => {

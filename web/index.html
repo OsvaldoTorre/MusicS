@@ -2,57 +2,441 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b1020">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121216">
 <title>MusicS</title>
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=8">
 </head>
 <body>
 
-<section id="login" class="screen hidden">
+<!-- ============ LOGIN ============ -->
+<section id="login" class="screen">
   <div class="login-box">
-    <h1>MusicS</h1>
-    <input id="user" autocomplete="username" placeholder="Usuario">
-    <input id="pass" type="password" autocomplete="current-password" placeholder="Contraseña">
-    <button id="loginBtn">Entrar</button>
-    <p id="loginMsg" class="err"></p>
+    <div class="logo">MusicS</div>
+    <p class="login-sub">Tu música, en tu casa.</p>
+    <form id="loginForm">
+      <label for="user">Usuario</label>
+      <input id="user" autocomplete="username" placeholder="Usuario" required>
+      <label for="pass">Contraseña</label>
+      <input id="pass" type="password" autocomplete="current-password" placeholder="Contraseña" required>
+      <button id="loginBtn" type="submit">Entrar</button>
+    </form>
+    <p id="loginMsg" class="err" role="alert"></p>
+    <p class="login-note">Sesión segura: tu sesión dura 30 días en este dispositivo.</p>
+    <button id="showGuestLogin" type="button" class="ghost">Entrar como invitado a una fiesta</button>
+    <div id="guestLoginBox" class="hidden">
+      <p class="login-note">Entrá a una sala de karaoke con el código que te pasó el anfitrión. Solo podés ver la biblioteca y pedir canciones.</p>
+      <form id="guestLoginForm">
+        <label for="guestLoginCode">Código de la sala</label>
+        <input id="guestLoginCode" placeholder="ABC123" maxlength="6" required>
+        <label for="guestLoginNickname">Tu apodo</label>
+        <input id="guestLoginNickname" placeholder="Apodo (2 a 20 caracteres)" maxlength="20" required>
+        <button id="guestLoginBtn" type="submit">Entrar a la fiesta</button>
+      </form>
+      <p id="guestLoginMsg" class="err" role="alert"></p>
+      <button id="showLoginForm" type="button" class="ghost">Volver al login</button>
+    </div>
   </div>
 </section>
 
-<section id="app" class="screen hidden">
-  <header>
-    <h1>MusicS</h1>
-    <input id="search" type="search" placeholder="Buscar canción, artista o álbum">
-    <button id="logoutBtn" class="ghost">Salir</button>
-  </header>
+<!-- ============ APP ============ -->
+<div id="app" class="screen hidden">
+  <aside id="sidebar">
+    <div class="logo logo-small">MusicS</div>
+    <nav id="sideNav" aria-label="Navegación principal">
+      <button data-nav="inicio" class="nav-item active"><span class="ic" data-icon="home"></span>Inicio</button>
+      <button data-nav="buscar" class="nav-item"><span class="ic" data-icon="search"></span>Buscar</button>
+      <button data-nav="descubrir" class="nav-item"><span class="ic" data-icon="compass"></span>Descubrir</button>
+      <button data-nav="radio" class="nav-item"><span class="ic" data-icon="radio"></span>Radio en vivo</button>
+      <button data-nav="playlists" class="nav-item"><span class="ic" data-icon="list"></span>Playlists</button>
+      <button data-nav="favoritos" class="nav-item"><span class="ic" data-icon="heart"></span>Favoritos</button>
+      <button data-nav="karaoke" class="nav-item"><span class="ic" data-icon="mic"></span>Karaoke</button>
+      <button data-nav="reproductor" class="nav-item"><span class="ic" data-icon="play"></span>Reproductor</button>
+      <button data-nav="amigos" class="nav-item"><span class="ic" data-icon="users"></span>Amigos</button>
+      <button data-nav="wrapped" class="nav-item"><span class="ic" data-icon="chart"></span>Tu año en MusicS</button>
+      <button data-nav="perfil" class="nav-item"><span class="ic" data-icon="user"></span>Perfil</button>
+    </nav>
+    <div class="side-foot">
+      <p id="guestBadge" class="guest-badge hidden"></p>
+      <button id="guestExitBtn" class="ghost hidden">Salir de la fiesta</button>
+      <button id="adminBtn" class="ghost hidden">Panel de admin</button>
+      <p class="side-note">Sin transcodificar: se reproduce el archivo original.</p>
+    </div>
+  </aside>
 
-  <main>
-    <ul id="list"></ul>
-    <p id="empty" class="hidden">No hay canciones que coincidan.</p>
+  <main id="main">
+    <!-- INICIO -->
+    <section id="screen-inicio" class="view">
+      <div class="topbar">
+        <input id="homeSearch" type="search" placeholder="Buscar canción, artista o álbum" aria-label="Buscar">
+      </div>
+      <h2>Escuchado recientemente</h2>
+      <div id="recentRow" class="cards"></div>
+      <p id="recentEmpty" class="muted">Todavía no escuchaste nada. Reproducí una canción y aparecerá acá.</p>
+      <h2>Tu biblioteca</h2>
+      <div id="libraryGrid" class="cards"></div>
+      <p id="libraryEmpty" class="muted hidden">No hay canciones en tu biblioteca.</p>
+      <h2>Mixes diarios</h2>
+      <div id="homeMixes" class="cards"></div>
+    </section>
+
+    <!-- BUSCAR -->
+    <section id="screen-buscar" class="view hidden">
+      <button type="button" class="ghost back-btn">‹ Volver</button>
+      <h2>Buscar</h2>
+      <div class="search-row">
+        <input id="searchInput" type="search" placeholder="Buscar canción, artista, álbum o género" aria-label="Buscar">
+      </div>
+      <div id="filterChips" class="chips" role="group" aria-label="Filtrar por">
+        <button class="chip active" data-filter="todo">Todo</button>
+        <button class="chip" data-filter="artista">Artista</button>
+        <button class="chip" data-filter="album">Álbum</button>
+        <button class="chip" data-filter="genero">Género</button>
+      </div>
+      <div id="genreChips" class="chips"></div>
+      <h3 id="searchArtistsTitle" class="hidden">Artistas</h3>
+      <div id="searchArtists" class="cards"></div>
+      <ul id="searchResults" class="track-list"></ul>
+      <p id="searchEmpty" class="muted hidden">No hay canciones que coincidan.</p>
+      <div id="requestNotFound" class="party-box hidden">
+        <h3>No está en tu biblioteca</h3>
+        <p class="muted">No encontramos <strong id="requestQuery"></strong> en tu biblioteca. Pedí que se busque y se descargue: queda como Opus a 192 kbps y aparece acá cuando termine.</p>
+        <div class="inline-form">
+          <select id="requestTool" aria-label="Herramienta de descarga">
+            <option value="yt-dlp">yt-dlp (YouTube)</option>
+            <option value="spotdl">spotdl (Spotify)</option>
+          </select>
+          <button id="requestDownloadBtn" type="button">Buscar y descargar</button>
+        </div>
+        <p id="requestMsg" class="err" role="status"></p>
+      </div>
+      <h3 id="myRequestsTitle" class="hidden">Mis solicitudes de descarga</h3>
+      <ul id="myRequests" class="track-list"></ul>
+    </section>
+
+    <!-- ARTISTA -->
+    <section id="screen-artista" class="view hidden">
+      <button id="artistBackBtn" class="ghost">Volver</button>
+      <div class="artist-head">
+        <span id="artistCover" class="cover artist-avatar" aria-hidden="true">?</span>
+        <div class="artist-head-info">
+          <p class="muted artist-kicker">Artista</p>
+          <h2 id="artistName"></h2>
+          <p id="artistMeta" class="muted"></p>
+          <button id="artistPlayAllBtn">Reproducir todo</button>
+        </div>
+      </div>
+      <p id="artistEmpty" class="muted hidden">Este artista no tiene canciones en tu biblioteca.</p>
+      <div id="artistSections"></div>
+      <div id="artistReleaseDetail" class="hidden">
+        <div class="detail-head">
+          <button id="artistReleaseBackBtn" class="ghost">Volver a los lanzamientos</button>
+          <h3 id="artistReleaseName"></h3>
+          <p id="artistReleaseMeta" class="muted"></p>
+          <div class="detail-actions">
+            <button id="artistReleasePlayBtn">Reproducir</button>
+            <button id="artistReleasePartyBtn" class="ghost hidden">Agregar a la cola de fiesta</button>
+          </div>
+          <p id="artistReleaseMsg" class="err" role="alert"></p>
+        </div>
+        <ul id="artistReleaseTracks" class="track-list"></ul>
+      </div>
+    </section>
+
+    <!-- PLAYLISTS -->
+    <section id="screen-playlists" class="view hidden">
+      <button type="button" class="ghost back-btn">‹ Volver</button>
+      <h2>Playlists</h2>
+      <p class="muted note-local">Las playlists son locales por ahora: se guardan solo en este navegador.</p>
+      <form id="playlistForm" class="inline-form">
+        <input id="playlistName" placeholder="Nombre de la playlist" maxlength="60" aria-label="Nombre de la playlist">
+        <button type="submit">Crear playlist</button>
+      </form>
+      <div id="playlistGrid" class="cards"></div>
+      <div id="playlistDetail" class="hidden">
+        <div class="detail-head">
+          <button id="backPlaylists" class="ghost">Volver a playlists</button>
+          <h3 id="playlistDetailName"></h3>
+          <p id="playlistDetailMeta" class="muted"></p>
+          <div class="detail-actions">
+            <button id="playPlaylistBtn">Reproducir</button>
+            <button id="shufflePlaylistBtn" class="ghost">Aleatorio</button>
+            <button id="deletePlaylistBtn" class="danger">Eliminar</button>
+          </div>
+          <div class="inline-form">
+            <select id="addTrackSelect" aria-label="Agregar canción a la playlist"></select>
+            <button id="addTrackBtn" type="button">Agregar canción</button>
+          </div>
+        </div>
+        <ul id="playlistTracks" class="track-list"></ul>
+      </div>
+    </section>
+
+    <!-- KARAOKE -->
+    <section id="screen-karaoke" class="view hidden">
+      <button type="button" class="ghost back-btn">‹ Volver</button>
+      <h2>Karaoke</h2>
+
+      <!-- Fiesta: salas de karaoke con cola e invitados -->
+      <div id="partySection" class="party-box">
+        <h3>Fiesta</h3>
+        <p class="muted">Cantá en grupo: creá una sala, compartí el código y armen la cola entre todos. La sala vive solo mientras el servidor esté prendido.</p>
+        <p id="partyGuestNote" class="guest-badge hidden"></p>
+        <div id="partySetup">
+          <form id="createRoomForm" class="inline-form">
+            <input id="roomName" placeholder="Nombre de la sala (ej. Cumple de Ana)" maxlength="60" aria-label="Nombre de la sala">
+            <button type="submit">Crear sala</button>
+          </form>
+          <form id="joinRoomForm" class="inline-form">
+            <input id="joinCode" placeholder="Código de la sala (ej. ABC123)" maxlength="6" aria-label="Código de la sala">
+            <button type="submit">Unirse con código</button>
+          </form>
+          <form id="guestJoinForm" class="inline-form">
+            <input id="guestCode" placeholder="Código de la sala" maxlength="6" aria-label="Código de la sala para invitado">
+            <input id="guestNickname" placeholder="Tu apodo" maxlength="20" aria-label="Apodo de invitado">
+            <button type="submit">Entrar como invitado</button>
+          </form>
+          <p id="partyMsg" class="err" role="alert"></p>
+        </div>
+        <div id="partyShare" class="hidden">
+          <p>Compartí este código o el link con tus invitados:</p>
+          <p>Código: <span id="roomCodeDisplay" class="code-big"></span></p>
+          <div class="share-row">
+            <input id="roomShareLink" readonly aria-label="Link para compartir la sala">
+            <button id="copyRoomLinkBtn" type="button" class="ghost">Copiar link</button>
+          </div>
+        </div>
+        <div id="partyRoom" class="hidden">
+          <h3 id="partyRoomName"></h3>
+          <p><span id="partyRoomStatus" class="badge"></span> <span id="partyRoomCode" class="muted"></span></p>
+          <h4>Miembros</h4>
+          <ul id="partyMembers" class="member-list"></ul>
+          <h4>Sonando ahora</h4>
+          <p id="partyCurrent" class="muted">Todavía no suena nada.</p>
+          <h4>Cola</h4>
+          <ol id="partyQueue" class="party-queue"></ol>
+          <p id="partyQueueEmpty" class="muted">La cola está vacía. Agregá una canción de la biblioteca.</p>
+          <div class="inline-form">
+            <select id="partyAddSelect" aria-label="Agregar canción a la cola de la fiesta"></select>
+            <button id="partyAddBtn" type="button">Agregar a la cola</button>
+          </div>
+          <div class="detail-actions">
+            <button id="partyNextBtn" class="hidden">Siguiente canción</button>
+            <button id="partyCloseBtn" class="danger hidden">Cerrar sala</button>
+            <button id="partyLeaveBtn" class="ghost">Salir de la sala</button>
+          </div>
+        </div>
+      </div>
+
+      <p id="karaokeTrack" class="muted">Elegí una canción para ver su letra.</p>
+      <div class="karaoke-controls">
+        <label class="check"><input type="checkbox" id="duoToggle"> Modo Dúo</label>
+        <label for="duoPartner">Compañero/a:</label>
+        <select id="duoPartner">
+          <option value="María">María</option>
+          <option value="Diego">Diego</option>
+          <option value="Lucía">Lucía</option>
+        </select>
+      </div>
+      <p id="duoTurn" class="turn hidden"></p>
+      <div id="lyricsBox" class="lyrics"></div>
+    </section>
+
+    <!-- REPRODUCTOR (vista completa) -->
+    <section id="screen-reproductor" class="view hidden">
+      <button type="button" class="ghost back-btn">‹ Volver</button>
+      <h2>Reproductor</h2>
+      <div class="full-player">
+        <div id="fullCover" class="cover big"></div>
+        <div class="full-info">
+          <h3 id="fullTitle">Sin canción</h3>
+          <p id="fullArtist" class="muted"></p>
+          <p><span id="fullFormat" class="badge hidden"></span> <span id="fullDuration" class="muted"></span></p>
+          <div class="eq" id="fullEq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+          <div class="progress full-progress">
+            <span id="fullCur">0:00</span>
+            <input id="fullSeek" type="range" min="0" max="100" step="0.1" value="0" aria-label="Progreso">
+            <span id="fullDur">0:00</span>
+          </div>
+          <div class="controls full-controls">
+            <button id="fullShuffle" title="Aleatorio" aria-label="Aleatorio"><span class="ic" data-icon="shuffle"></span></button>
+            <button id="fullPrev" title="Anterior" aria-label="Anterior"><span class="ic" data-icon="prev"></span></button>
+            <button id="fullPlayPause" title="Reproducir o pausar" aria-label="Reproducir o pausar"><span class="ic" data-icon="play"></span></button>
+            <button id="fullNext" title="Siguiente" aria-label="Siguiente"><span class="ic" data-icon="next"></span></button>
+            <button id="fullRepeat" title="Repetir" aria-label="Repetir"><span class="ic" data-icon="repeat"></span></button>
+          </div>
+          <div class="full-extra">
+            <button id="fullFav" class="ghost"><span class="ic" data-icon="heart"></span> Favorito</button>
+            <button id="fullDownload" class="ghost"><span class="ic" data-icon="download"></span> <span id="fullDownloadLabel">Descargar</span></button>
+            <label class="sleep">Temporizador para dormir:
+              <select id="sleepSelect">
+                <option value="0">Apagado</option>
+                <option value="15">15 min</option>
+                <option value="30">30 min</option>
+                <option value="60">60 min</option>
+              </select>
+            </label>
+            <p id="sleepStatus" class="muted"></p>
+            <p id="offlineNote" class="muted"></p>
+          </div>
+        </div>
+      </div>
+      <h3>Cola</h3>
+      <p class="muted">Tocá una canción de la cola para saltar a ella.</p>
+      <ul id="queueList" class="track-list"></ul>
+      <div class="lyrics-head">
+        <h3>Letra</h3>
+        <button id="playerKaraokeBtn" type="button" class="ghost"><span class="ic" data-icon="mic"></span> Karaoke</button>
+      </div>
+      <div id="playerLyricsBox" class="lyrics"></div>
+    </section>
+
+    <!-- FAVORITOS E HISTORIAL -->
+    <section id="screen-favoritos" class="view hidden">
+      <button type="button" class="ghost back-btn">‹ Volver</button>
+      <h2>Favoritos</h2>
+      <ul id="favList" class="track-list"></ul>
+      <p id="favEmpty" class="muted">Todavía no marcaste favoritos. Tocá el corazón de una canción.</p>
+      <h2>Historial</h2>
+      <p class="muted">Se guarda solo en este navegador (máximo 50 reproducciones).</p>
+      <ul id="historyList" class="track-list"></ul>
+      <p id="historyEmpty" class="muted">Sin reproducciones todavía.</p>
+      <button id="clearHistoryBtn" class="ghost">Limpiar historial</button>
+    </section>
+
+    <!-- DESCUBRIR -->
+    <section id="screen-descubrir" class="view hidden">
+      <button type="button" class="ghost back-btn">‹ Volver</button>
+      <h2>Descubrir</h2>
+      <h3>Flow</h3>
+      <p class="muted">Tu selección del día, armada con tu biblioteca.</p>
+      <div class="flow-head">
+        <button id="playFlowBtn">Reproducir Flow</button>
+      </div>
+      <ul id="flowList" class="track-list"></ul>
+      <h3>Mixes diarios</h3>
+      <div id="discoverMixes" class="cards"></div>
+      <h3 id="becauseTitle">Porque escuchaste</h3>
+      <ul id="becauseList" class="track-list"></ul>
+      <h3>Artistas relacionados</h3>
+      <div id="relatedArtists" class="cards"></div>
+    </section>
+
+    <!-- RADIO -->
+    <section id="screen-radio" class="view hidden">
+      <button type="button" class="ghost back-btn">‹ Volver</button>
+      <h2>Radio en vivo</h2>
+      <p class="muted">Estaciones reales de todo el mundo, con sonido en directo. Necesitan internet en el dispositivo; si una estación no suena, probá con otra.</p>
+      <form id="radioSearchForm" class="inline-form">
+        <input id="radioSearchName" type="search" placeholder="Nombre de la estación" aria-label="Nombre de la estación">
+        <input id="radioSearchCountry" placeholder="País (ej. Mexico)" aria-label="País">
+        <select id="radioSearchTag" aria-label="Género">
+          <option value="">Todos los géneros</option>
+          <option value="rock">Rock</option>
+          <option value="pop">Pop</option>
+          <option value="cumbia">Cumbia</option>
+          <option value="ranchera">Ranchera</option>
+          <option value="regional mexican">Regional mexicano</option>
+          <option value="electronic">Electrónica</option>
+          <option value="jazz">Jazz</option>
+          <option value="classical">Clásica</option>
+          <option value="news">Noticias</option>
+          <option value="sports">Deportes</option>
+          <option value="talk">Charlas</option>
+        </select>
+        <button type="submit">Buscar</button>
+      </form>
+      <p id="radioMsg" class="err" role="alert"></p>
+      <button id="radioClearSearchBtn" class="ghost hidden" type="button">Ver las destacadas</button>
+      <h3 id="radioTopTitle">Más escuchadas</h3>
+      <div id="stationGrid" class="cards"></div>
+      <div id="radioMexicoSection">
+        <h3>De México</h3>
+        <div id="mexicoGrid" class="cards"></div>
+      </div>
+      <p id="radioNow" class="muted"></p>
+    </section>
+
+    <!-- AMIGOS -->
+    <section id="screen-amigos" class="view hidden">
+      <button type="button" class="ghost back-btn">‹ Volver</button>
+      <h2>Amigos</h2>
+      <p class="demo-badge">Demo, sin backend social: estos amigos son de ejemplo y no están conectados a ningún servidor.</p>
+      <ul id="friendsList" class="friend-list"></ul>
+      <h3>Playlist colaborativa: Viernes con amigos</h3>
+      <p class="muted">Playlist local con 4 integrantes de ejemplo. Los cambios se guardan solo en este navegador.</p>
+      <p class="muted" id="collabMembers"></p>
+      <ul id="collabList" class="track-list"></ul>
+    </section>
+
+    <!-- WRAPPED -->
+    <section id="screen-wrapped" class="view hidden">
+      <button type="button" class="ghost back-btn">‹ Volver</button>
+      <h2>Tu año en MusicS</h2>
+      <p class="muted">Estadísticas calculadas con tu historial local de este navegador.</p>
+      <div id="wrappedStats" class="stats"></div>
+      <h3>Minutos por mes</h3>
+      <div id="monthlyChart" class="chart"></div>
+      <div id="wrappedTops"></div>
+    </section>
+
+    <!-- PERFIL -->
+    <section id="screen-perfil" class="view hidden">
+      <button type="button" class="ghost back-btn">‹ Volver</button>
+      <h2>Perfil</h2>
+      <div id="profileBox" class="profile-box"></div>
+      <h3>Logros</h3>
+      <ul id="achievements" class="ach-list"></ul>
+      <button id="logoutBtn" class="danger">Salir</button>
+      <button id="adminBtnProfile" class="ghost hidden">Abrir panel de admin</button>
+    </section>
   </main>
 
-  <footer id="player" class="hidden">
-    <div class="now">
-      <div id="nowTitle"></div>
-      <div id="nowArtist"></div>
+  <!-- Barra inferior móvil -->
+  <nav id="bottomNav" aria-label="Navegación móvil">
+    <button data-nav="inicio" class="nav-item active"><span class="ic" data-icon="home"></span>Inicio</button>
+    <button data-nav="buscar" class="nav-item"><span class="ic" data-icon="search"></span>Buscar</button>
+    <button data-nav="descubrir" class="nav-item"><span class="ic" data-icon="compass"></span>Descubrir</button>
+    <button data-nav="radio" class="nav-item"><span class="ic" data-icon="radio"></span>Radio</button>
+    <button data-nav="perfil" class="nav-item"><span class="ic" data-icon="user"></span>Perfil</button>
+  </nav>
+
+  <!-- Barra del reproductor (siempre visible) -->
+  <footer id="playerBar">
+    <button id="barNow" class="bar-now" title="Abrir reproductor">
+      <span id="barCover" class="cover small"></span>
+      <span class="bar-text">
+        <span id="barTitle">Sin canción</span>
+        <span id="barArtist" class="muted">Elegí una canción para escuchar</span>
+      </span>
+      <span id="liveBadge" class="live-badge hidden">EN VIVO</span>
+    </button>
+    <div class="eq" id="barEq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="bar-controls">
+      <button id="barShuffle" title="Aleatorio" aria-label="Aleatorio"><span class="ic" data-icon="shuffle"></span></button>
+      <button id="barPrev" title="Anterior" aria-label="Anterior"><span class="ic" data-icon="prev"></span></button>
+      <button id="barPlayPause" title="Reproducir o pausar" aria-label="Reproducir o pausar"><span class="ic" data-icon="play"></span></button>
+      <button id="barNext" title="Siguiente" aria-label="Siguiente"><span class="ic" data-icon="next"></span></button>
+      <button id="barRepeat" title="Repetir" aria-label="Repetir"><span class="ic" data-icon="repeat"></span></button>
     </div>
-    <div class="controls">
-      <button id="prev" title="Anterior">⏮</button>
-      <button id="playPause" title="Reproducir">▶</button>
-      <button id="next" title="Siguiente">⏭</button>
+    <div class="bar-progress">
+      <span id="barCur">0:00</span>
+      <input id="barSeek" type="range" min="0" max="100" step="0.1" value="0" aria-label="Progreso">
+      <span id="barDur">0:00</span>
+      <span id="barFormat" class="badge hidden"></span>
     </div>
-    <div class="progress">
-      <span id="cur">0:00</span>
-      <input id="seek" type="range" min="0" max="100" step="0.1" value="0">
-      <span id="dur">0:00</span>
+    <div class="bar-side">
+      <button id="barFav" title="Favorito" aria-label="Favorito"><span class="ic" data-icon="heart"></span></button>
+      <button id="barDownload" title="Descargar para escuchar sin conexión" aria-label="Descargar para escuchar sin conexión"><span class="ic" data-icon="download"></span></button>
+      <span class="vol"><span class="ic" data-icon="volume"></span><input id="volume" type="range" min="0" max="100" value="80" aria-label="Volumen"></span>
     </div>
   </footer>
 
   <audio id="audio" preload="metadata"></audio>
-</section>
+</div>
 
-<script src="/app.js"></script>
+<script src="/app.js?v=8"></script>
 </body>
 </html>

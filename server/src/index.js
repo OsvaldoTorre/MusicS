@@ -4,9 +4,34 @@ import rateLimit from '@fastify/rate-limit';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import { parseFile } from 'music-metadata';
 import { db } from './db.js';
 import { scanLibrary } from './library.js';
+import { validateYouTubeUrl, validateSpotifyUrl, downloadFromUrl, detectTool } from './download.js';
+import { getDownloadJobStatus, startDownloadJob } from './jobs.js';
+import {
+  approveAndExecuteDownloadRequest,
+  createDownloadRequest,
+  listAllDownloadRequests,
+  listUserDownloadRequests,
+  rejectDownloadRequest,
+} from './requests.js';
+import { getLyricsJobStatus, startLyricsJob } from './lyrics.js';
 import { mimeTypeForFile } from './formats.js';
+import { searchStations, topStations } from './radio.js';
+import {
+  addToQueue,
+  advanceQueue,
+  closeRoom,
+  createRoom,
+  getRoom,
+  guestJoin,
+  joinRoom,
+  kickMember,
+  normalizeRoomCode,
+  validateGuestToken,
+} from './rooms.js';
 
 const app = Fastify({ logger: true });
 await app.register(cookie);
@@ -82,6 +107,45 @@ async function requireAdmin(req, reply) {
   req.user = user;
 }
 
+// Invitados de una sala de karaoke: token en el header X-Guest-Token
+// (en <img> de portada no se pueden poner headers, así que en los GET
+// también se acepta ?guestToken= en la URL). El token NUNCA vale como
+// sesión: /api/me, admin, descargas y /api/stream siguen exigiendo la
+// cookie de sesión (requireAuth/requireAdmin no miran este token).
+function guestFromRequest(req) {
+  const token = req.headers['x-guest-token'] || req.query?.guestToken;
+  if (!token || typeof token !== 'string') return null;
+  return validateGuestToken(token);
+}
+
+// Solo lectura para invitados: ver lista de canciones, letra y portada.
+// Nada más: no les da acceso a /api/me, playlists del servidor,
+// descargas, admin ni streaming.
+async function requireAuthOrGuest(req, reply) {
+  const user = currentUser(req);
+  if (user) { req.user = user; return; }
+  const guest = guestFromRequest(req);
+  if (guest) { req.guest = guest; return; }
+  return reply.code(401).send({ error: 'no autorizado' });
+}
+
+// Acceso a una sala: usuario logueado (cualquiera, el código es el
+// secreto) o invitado con un token válido DE ESA sala. Devuelve
+// { user, memberId } o { guest, memberId }, o null sin acceso.
+function roomAccess(req, code) {
+  const user = currentUser(req);
+  if (user) return { user, memberId: `u${user.id}` };
+  const guest = guestFromRequest(req);
+  if (guest && guest.roomCode === normalizeRoomCode(code)) {
+    return { guest, memberId: guest.guestId };
+  }
+  return null;
+}
+
+function roomError(reply, err) {
+  return reply.code(err.status || 400).send({ error: err.message || 'error en la sala' });
+}
+
 // Validación de los datos de un usuario nuevo (también la usa el admin).
 // Devuelve el mensaje de error o null si todo es válido.
 function validateNewUser({ username, password, days, role }) {
@@ -99,6 +163,12 @@ function validateNewUser({ username, password, days, role }) {
     return "role debe ser 'user' o 'admin'";
   }
   return null;
+}
+
+// Formato del archivo en mayúsculas (MP3, FLAC, OPUS, ...),
+// derivado de la extensión del path. No se guarda en la base.
+function formatForFile(filePath) {
+  return path.extname(String(filePath || '')).replace(/^\./, '').toUpperCase();
 }
 
 app.get('/api/health', async () => ({ ok: true }));
@@ -136,6 +206,115 @@ app.post('/api/logout', async (req, reply) => {
 
 app.get('/api/me', { preHandler: requireAuth }, async (req) => req.user);
 
+// ---------- Radio en vivo real (Radio Browser, ver server/src/radio.js) ----------
+// El servidor hace de proxy con caché de 10 minutos: el frontend nunca
+// llama directo a Radio Browser. El audio se reproduce directo desde la
+// URL del stream, sin transcodificar y sin pasar por el servidor.
+app.get('/api/radio/top', { preHandler: requireAuth }, async (req, reply) => {
+  try {
+    return { stations: await topStations(req.query?.limit) };
+  } catch (err) {
+    return reply.code(err.statusCode || 502).send({ error: err.message || 'no se pudo cargar la radio' });
+  }
+});
+
+// Búsqueda de estaciones: ?name=&country=&tag=&limit= (al menos un filtro).
+// 400 si no viene ningún filtro; 502 si Radio Browser no responde.
+app.get('/api/radio/stations', { preHandler: requireAuth }, async (req, reply) => {
+  const { name, country, tag, limit } = req.query || {};
+  try {
+    return { stations: await searchStations({ name, country, tag, limit }) };
+  } catch (err) {
+    return reply.code(err.statusCode || 502).send({ error: err.message || 'no se pudo buscar estaciones' });
+  }
+});
+
+// ---------- Salas de karaoke para fiestas (ver server/src/rooms.js) ----------
+// Estado solo en memoria: se pierde si el servidor reinicia. Sin
+// WebSocket: el frontend sondea GET /api/rooms/:code cada 3 segundos.
+
+app.post('/api/rooms', { preHandler: requireAuth }, async (req, reply) => {
+  try {
+    const { name } = req.body || {};
+    return reply.code(201).send(createRoom(req.user, name));
+  } catch (err) {
+    return roomError(reply, err);
+  }
+});
+
+app.post('/api/rooms/join', { preHandler: requireAuth }, async (req, reply) => {
+  try {
+    const { code } = req.body || {};
+    return joinRoom(code, req.user);
+  } catch (err) {
+    return roomError(reply, err);
+  }
+});
+
+// Sin auth: entrar como invitado con código + apodo. Devuelve el token
+// de invitado, que el frontend guarda en localStorage y manda en el
+// header X-Guest-Token. Expira al cerrar la sala.
+app.post('/api/rooms/guest-join', async (req, reply) => {
+  try {
+    const { code, nickname } = req.body || {};
+    return guestJoin(code, nickname);
+  } catch (err) {
+    return roomError(reply, err);
+  }
+});
+
+app.get('/api/rooms/:code', async (req, reply) => {
+  const access = roomAccess(req, req.params.code);
+  if (!access) return reply.code(401).send({ error: 'no autorizado' });
+  const room = getRoom(req.params.code);
+  if (!room) return reply.code(404).send({ error: 'la sala no existe' });
+  return room;
+});
+
+app.post('/api/rooms/:code/queue', async (req, reply) => {
+  const access = roomAccess(req, req.params.code);
+  if (!access) return reply.code(401).send({ error: 'no autorizado' });
+  const { trackId } = req.body || {};
+  const track = db.prepare('SELECT id, title, artist FROM tracks WHERE id = ?').get(trackId);
+  if (!track) return reply.code(404).send({ error: 'no existe' });
+  try {
+    const item = addToQueue(req.params.code, access.memberId, track);
+    return { ok: true, item, room: getRoom(req.params.code) };
+  } catch (err) {
+    return roomError(reply, err);
+  }
+});
+
+// Solo el anfitrión avanza la cola, saca gente y cierra la sala.
+app.post('/api/rooms/:code/next', { preHandler: requireAuth }, async (req, reply) => {
+  try {
+    const current = advanceQueue(req.params.code, req.user.id);
+    return { ok: true, current, room: getRoom(req.params.code) };
+  } catch (err) {
+    return roomError(reply, err);
+  }
+});
+
+app.post('/api/rooms/:code/kick', { preHandler: requireAuth }, async (req, reply) => {
+  try {
+    const { memberId } = req.body || {};
+    if (typeof memberId !== 'string' || !memberId) {
+      return reply.code(400).send({ error: 'falta memberId' });
+    }
+    return kickMember(req.params.code, req.user.id, memberId);
+  } catch (err) {
+    return roomError(reply, err);
+  }
+});
+
+app.post('/api/rooms/:code/close', { preHandler: requireAuth }, async (req, reply) => {
+  try {
+    return closeRoom(req.params.code, req.user.id);
+  } catch (err) {
+    return roomError(reply, err);
+  }
+});
+
 // Admin: crear usuario con vencimiento (days = 0 significa sin vencimiento)
 app.post('/api/admin/users', { preHandler: requireAdmin }, async (req, reply) => {
   const { username, password, days = 30, role = 'user' } = req.body || {};
@@ -156,15 +335,162 @@ app.post('/api/admin/scan', { preHandler: requireAdmin }, async () => ({
   tracks: await scanLibrary(),
 }));
 
-app.get('/api/tracks', { preHandler: requireAuth }, async () =>
-  db.prepare('SELECT id, title, artist, album, duration FROM tracks ORDER BY artist, album, title').all()
+// Admin: buscar en segundo plano las letras sincronizadas (LRC)
+// faltantes en lrclib (https://lrclib.net, sin clave). Arranca el
+// trabajo sin esperar a que termine y devuelve el estado actual.
+// 409 si ya hay una búsqueda en curso.
+app.post('/api/admin/lyrics/fetch', { preHandler: requireAdmin }, async (req, reply) => {
+  const { started, status } = startLyricsJob();
+  if (!started) {
+    return reply.code(409).send({
+      error: 'ya hay una búsqueda de letras en curso',
+      ...status,
+    });
+  }
+  return status;
+});
+
+// Admin: estado/progreso de la búsqueda de letras (ver server/src/lyrics.js).
+app.get('/api/admin/lyrics/status', { preHandler: requireAdmin }, async () => getLyricsJobStatus());
+
+// Admin: descargar música desde YouTube (yt-dlp) o Spotify (spotdl),
+// canción, álbum o playlist, como Opus 192 kbps a MUSIC_DIR/Artista/Álbum.
+// La descarga corre como trabajo en segundo plano (ver server/src/jobs.js):
+// el POST responde 202 de inmediato con el trabajo arrancado, sin
+// esperar a que termine (antes era síncrono y el nginx cortaba a los
+// 60 s con 504 mientras la descarga seguía). El progreso se consulta en
+// GET /api/admin/download/status. Body: { url, tool? } con tool 'yt-dlp'
+// o 'spotdl'; si no viene, se autodetecta por el host de la URL.
+// 400: URL/herramienta inválida o no coincidente · 409: ya hay una
+// descarga en curso (el error trae el trabajo en curso en `job`) · 503:
+// herramienta no disponible en el servidor.
+app.post('/api/admin/download', { preHandler: requireAdmin }, async (req, reply) => {
+  const { url, tool } = req.body || {};
+  if (typeof url !== 'string' || (!validateYouTubeUrl(url) && !validateSpotifyUrl(url))) {
+    return reply.code(400).send({ error: 'URL inválida: pegá un link de YouTube o de Spotify' });
+  }
+  if (tool !== undefined && tool !== 'yt-dlp' && tool !== 'spotdl') {
+    return reply.code(400).send({ error: "tool debe ser 'yt-dlp' o 'spotdl'" });
+  }
+  try {
+    const { job } = startDownloadJob({
+      kind: 'url',
+      label: url,
+      tool: tool || detectTool(url),
+      execute: ({ onProgress }) => downloadFromUrl(url, tool, { onProgress }),
+    });
+    return reply.code(202).send({ job });
+  } catch (err) {
+    if (err.statusCode === 409) {
+      return reply.code(409).send({ error: err.message, job: err.job || getDownloadJobStatus() });
+    }
+    return reply.code(err.statusCode || 500).send({ error: err.message || 'no se pudo descargar' });
+  }
+});
+
+// Admin: estado del trabajo de descarga en curso (o del último
+// terminado): { status: 'idle'|'running'|'done'|'failed', total, done,
+// current, downloaded, tracks, error }. El panel admin lo consulta
+// cada 2 segundos mientras corre.
+app.get('/api/admin/download/status', { preHandler: requireAdmin }, async () => getDownloadJobStatus());
+
+// Estado del trabajo de descarga para cualquier usuario logueado (sin
+// admin): la app lo consulta cada 5 segundos y, cuando un trabajo pasa
+// a 'done', vuelve a pedir /api/tracks para que la canción nueva
+// aparezca en la biblioteca sin recargar la página. Sin el trabajo, la
+// descarga seguiría siendo invisible hasta recargar.
+app.get('/api/downloads/status', { preHandler: requireAuth }, async () => getDownloadJobStatus());
+
+// ---------- Solicitudes de descarga (ver server/src/requests.js) ----------
+// Un usuario busca una canción, no está en la biblioteca y pide que se
+// descargue. Solo el admin decide: mientras la solicitud está pendiente
+// no se descarga nada. Al aprobarla, la descarga arranca en segundo
+// plano (Opus 192, con escaneo al terminar) y la respuesta no espera.
+
+// Pedir una descarga: { query, tool? } con query de hasta 200
+// caracteres y tool 'yt-dlp' o 'spotdl' (si no viene, 'yt-dlp').
+// 400: búsqueda vacía, demasiado larga o herramienta inválida.
+// Si quien pide es admin, la solicitud nace aprobada y la descarga
+// arranca en segundo plano; si no, queda 'pending' y no se descarga nada.
+app.post('/api/download-requests', { preHandler: requireAuth }, async (req, reply) => {
+  const { query, tool } = req.body || {};
+  try {
+    const created = createDownloadRequest({
+      userId: req.user.id,
+      username: req.user.username,
+      query,
+      tool,
+    });
+    if (req.user.role !== 'admin') return reply.code(201).send(created);
+    const { request, done } = approveAndExecuteDownloadRequest(created.id);
+    done.catch((err) => app.log.error({ err }, 'Error en la descarga de una solicitud aprobada'));
+    return reply.code(201).send(request);
+  } catch (err) {
+    return reply.code(err.statusCode || 500).send({ error: err.message || 'no se pudo crear la solicitud' });
+  }
+});
+
+// Mis solicitudes, más recientes primero (cada usuario ve solo las suyas).
+app.get('/api/download-requests', { preHandler: requireAuth }, async (req) =>
+  listUserDownloadRequests(req.user.id));
+
+// Admin: todas las solicitudes, pendientes primero.
+app.get('/api/admin/download-requests', { preHandler: requireAdmin }, async () =>
+  listAllDownloadRequests());
+
+// Admin: aprobar una solicitud pendiente y arrancar su descarga en
+// segundo plano. 404 si no existe, 409 si ya fue decidida o si ya hay
+// una descarga en curso (en ese caso la solicitud sigue 'pending' y se
+// puede aprobar de nuevo cuando la otra termine).
+app.post('/api/admin/download-requests/:id/approve', { preHandler: requireAdmin }, async (req, reply) => {
+  try {
+    const { request, done } = approveAndExecuteDownloadRequest(Number(req.params.id));
+    done.catch((err) => app.log.error({ err }, 'Error en la descarga de una solicitud aprobada'));
+    return request;
+  } catch (err) {
+    return reply.code(err.statusCode || 500).send({ error: err.message || 'no se pudo aprobar la solicitud' });
+  }
+});
+
+// Admin: rechazar una solicitud pendiente. No se descarga nada.
+// 404 si no existe, 409 si ya fue decidida.
+app.post('/api/admin/download-requests/:id/reject', { preHandler: requireAdmin }, async (req, reply) => {
+  try {
+    return rejectDownloadRequest(Number(req.params.id));
+  } catch (err) {
+    return reply.code(err.statusCode || 500).send({ error: err.message || 'no se pudo rechazar la solicitud' });
+  }
+});
+
+app.get('/api/tracks', { preHandler: requireAuthOrGuest }, async () =>
+  db.prepare('SELECT id, title, artist, album, genre, duration, path FROM tracks ORDER BY artist, album, title').all()
+    // El path es interno (sirve para derivar el formato) y no se expone.
+    .map(({ path: filePath, ...track }) => ({ ...track, format: formatForFile(filePath) }))
 );
 
-app.get('/api/tracks/:id', { preHandler: requireAuth }, async (req, reply) => {
-  const track = db.prepare('SELECT id, title, artist, album, duration, lyrics FROM tracks WHERE id = ?')
+app.get('/api/tracks/:id', { preHandler: requireAuthOrGuest }, async (req, reply) => {
+  const row = db.prepare('SELECT id, title, artist, album, genre, duration, lyrics, path FROM tracks WHERE id = ?')
     .get(req.params.id);
+  if (!row) return reply.code(404).send({ error: 'no existe' });
+  const { path: filePath, ...track } = row;
+  return { ...track, format: formatForFile(filePath) };
+});
+
+// Portada embebida en el archivo de audio (no se guarda en la base:
+// se lee del archivo en cada pedido).
+app.get('/api/cover/:id', { preHandler: requireAuthOrGuest }, async (req, reply) => {
+  const track = db.prepare('SELECT path FROM tracks WHERE id = ?').get(req.params.id);
   if (!track) return reply.code(404).send({ error: 'no existe' });
-  return track;
+  let picture;
+  try {
+    const meta = await parseFile(track.path);
+    picture = meta.common.picture?.[0];
+  } catch {
+    // El archivo ya no está en disco o no se pudo leer: sin portada.
+    return reply.code(404).send({ error: 'sin portada' });
+  }
+  if (!picture) return reply.code(404).send({ error: 'sin portada' });
+  return reply.type(picture.format || 'image/jpeg').send(Buffer.from(picture.data));
 });
 
 // Streaming con soporte de range (permite adelantar la canción)
