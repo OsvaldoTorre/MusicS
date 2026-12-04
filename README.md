@@ -132,6 +132,28 @@ docker compose up -d --build
 Abrí http://localhost:8080 y entrá con el usuario administrador del `.env`.
 El panel de administración está en http://localhost:8081.
 
+## Frontend React (hito 1, en `web-react/`)
+
+Hay un frontend nuevo en React (Vite + TypeScript) en desarrollo, en
+`web-react/`. El frontend activo sigue siendo el vanilla de `web/` en el
+puerto 8080 hasta que React tenga paridad.
+
+- **Hecho en el hito 1**: Login, Inicio/Biblioteca, Búsqueda, Reproductor
+  completo (con letra sincronizada y botón de Karaoke) y Karaoke (letra
+  sincronizada, modo Dúo y salas de fiesta). El resto de pantallas
+  (Playlists, Favoritos, Descubrir, Radio, Amigos, Wrapped, Perfil,
+  Artista, Admin) ya tiene ruta y navegación con un placeholder de
+  "próximamente".
+- **Probarlo**: `docker compose up -d --build` levanta el frontend React
+  en http://localhost:8082, o en local con `cd web-react && npm install
+  && npm run dev` (http://localhost:5173, con el servidor en :3000).
+  Ver `web-react/README.md` para las verificaciones (tsc, Vitest,
+  Playwright a 360px y 390px).
+- **Cuando reemplace al vanilla**: cambiar el servicio `web` en
+  `docker-compose.yml` para que haga `build: ./web-react` en vez de
+  montar `./web`, y borrar el servicio `web-react`. No hay que tocar el
+  servidor ni el admin.
+
 > El contenedor del servidor corre como usuario sin privilegios (UID 10001).
 > Si `./data` o `./music` ya existen con otro dueño, dales permiso a ese
 > usuario. El script `scripts/fix-permissions.sh` aplica los permisos

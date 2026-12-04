@@ -27,6 +27,20 @@ services:
       - app
     restart: unless-stopped
 
+  # Frontend React (hito 1, en web-react/): se sirve en el puerto 8082
+  # para probarlo sin tocar el frontend activo. El frontend activo sigue
+  # siendo el vanilla de web/ en el puerto 8080 hasta que React tenga
+  # paridad (ver README, "Frontend React"). El build de Vite es
+  # multi-stage (Node compila, nginx sirve el dist) y no toca el
+  # contenedor app ni el admin.
+  web-react:
+    build: ./web-react
+    ports:
+      - "8082:80"
+    depends_on:
+      - app
+    restart: unless-stopped
+
   admin:
     image: nginx:alpine
     ports:

@@ -4,3 +4,7 @@ music/
 .env
 *.db
 *.sqlite
+web-react/dist/
+web-react/test-results/
+web-react/playwright-report/
+web-react/tsconfig.tsbuildinfo
