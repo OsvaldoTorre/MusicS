@@ -8,9 +8,11 @@ import {
   validateSpotifyUrl,
   sanitizeName,
   findExistingDir,
+  moveFile,
   downloadYouTube,
   downloadSpotify,
   downloadFromUrl,
+  downloadByQuery,
   detectTool,
   isDownloadBusy,
 } from '../src/download.js';
@@ -201,6 +203,9 @@ test('detectTool elige spotdl para Spotify y yt-dlp para YouTube', () => {
 
 // Ejecutor falso que simula spotdl: `save` devuelve las canciones y
 // `download` crea el .opus en el staging según la plantilla --output.
+// Como spotdl/yt-dlp en la vida real, agrega la extensión `.opus` a la
+// plantilla (la plantilla no debe llevarla: si la llevara, el archivo
+// quedaría `Canción.opus.opus`).
 function fakeSpotdlRun(songs) {
   const calls = [];
   const run = async (cmd, args) => {
@@ -222,10 +227,10 @@ function fakeSpotdlRun(songs) {
       const song = songs.find((s) => s.url === args[1]);
       assert.ok(song, 'spotdl download con URL desconocida: ' + args[1]);
       const template = args[args.indexOf('--output') + 1];
-      const outPath = template
+      const outPath = `${template
         .replace('{artist}', song.artist)
         .replace('{album}', song.album)
-        .replace('{title}', song.name);
+        .replace('{title}', song.name)}.opus`;
       await fs.mkdir(path.dirname(outPath), { recursive: true });
       await fs.writeFile(outPath, '');
       return { stdout: '', stderr: '' };
@@ -712,6 +717,134 @@ test('downloadSpotify no sobreescribe la portada que ya trae el archivo', async 
   // Ni se buscó portada (Deezer/iTunes) ni se llamó a ffmpeg para incrustarla.
   assert.equal(fetchedUrls.some((u) => u.includes('deezer.com') || u.includes('itunes.apple.com')), false);
   assert.equal(calls.some((c) => c.some((a) => String(a).startsWith('METADATA_BLOCK_PICTURE='))), false);
+  assert.equal(isDownloadBusy(), false);
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+// ---- Errores de descarga: EXDEV, URL indefinida y doble .opus ----
+// (ver el reporte de Osvaldo del 4/12/2026)
+
+// Ejecutor falso que simula yt-dlp para una búsqueda por texto
+// (`ytsearch1:<query>`): devuelve los metadatos del primer resultado.
+function fakeYtDlpSearchRun(searchMeta) {
+  const calls = [];
+  const run = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args.includes('--version') || args.includes('-version')) {
+      return { stdout: 'ok', stderr: '' };
+    }
+    if (args.includes('--dump-json')) {
+      return { stdout: JSON.stringify(searchMeta), stderr: '' };
+    }
+    if (args[0] === '-y') {
+      const input = args[args.indexOf('-i') + 1];
+      const output = args.at(-1);
+      await fs.copyFile(input, output);
+      return { stdout: '', stderr: '' };
+    }
+    // La descarga real: yt-dlp agrega .opus a la plantilla -o.
+    const outPath = args[args.indexOf('-o') + 1];
+    await fs.mkdir(path.dirname(outPath), { recursive: true });
+    await fs.writeFile(`${outPath}.opus`, '');
+    return { stdout: '', stderr: '' };
+  };
+  return { run, calls };
+}
+
+test('downloadByQuery con yt-dlp descarga el video que devolvió la búsqueda (no "undefined")', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
+  const { run, calls } = fakeYtDlpSearchRun({
+    title: 'Gorillaz - Feel Good Inc. (Official Video)',
+    uploader: 'Gorillaz',
+    id: 'HyHNuVaZJ-k',
+    webpage_url: 'https://www.youtube.com/watch?v=HyHNuVaZJ-k',
+  });
+  const result = await downloadByQuery('Feel good inc gorillaz', 'yt-dlp', {
+    run,
+    musicDir: tmp,
+    scan: async () => 1,
+    fetchImpl: noFetch,
+    sleep: noSleep,
+    startLyricsJob: () => {},
+  });
+  // sanitizeName quita el punto final de "Inc." antes de agregar .opus.
+  assert.deepEqual(result.downloaded, ['Gorillaz/Singles/Feel Good Inc.opus']);
+  // La llamada de descarga recibió la URL del video, no "undefined".
+  const dlCall = calls.find((c) => c.includes('-o'));
+  assert.ok(dlCall, 'yt-dlp fue llamado para descargar');
+  assert.equal(dlCall.at(-1), 'https://www.youtube.com/watch?v=HyHNuVaZJ-k');
+  assert.equal(dlCall.some((a) => a === 'undefined'), false);
+  assert.equal(isDownloadBusy(), false);
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+test('downloadByQuery con yt-dlp falla con mensaje claro si la búsqueda no devuelve nada', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
+  const { run, calls } = fakeYtDlpSearchRun({});
+  await assert.rejects(
+    downloadByQuery('Canción Que No Existe 12345', 'yt-dlp', {
+      run,
+      musicDir: tmp,
+      scan: async () => 0,
+      fetchImpl: noFetch,
+      sleep: noSleep,
+      startLyricsJob: () => {},
+    }),
+    (err) => err.statusCode === 502
+      && /no se encontró "Canción Que No Existe 12345" en YouTube/.test(err.message)
+      && !/undefined/.test(err.message),
+  );
+  // Nunca se llamó a descargar ningún video.
+  assert.equal(calls.some((c) => c.includes('-o')), false);
+  assert.equal(isDownloadBusy(), false);
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+test('moveFile mueve entre filesystems distintos (EXDEV real: /dev/shm -> /tmp)', async () => {
+  // /dev/shm y /tmp son montajes tmpfs distintos en este sandbox: el
+  // rename directo falla con EXDEV, igual que entre /tmp y /music en
+  // el servidor (staging en /tmp, biblioteca en un volumen montado).
+  const srcDir = await fs.mkdtemp('/dev/shm/musics-move-');
+  const destDir = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-move-'));
+  const src = path.join(srcDir, 'cancion.opus');
+  const dest = path.join(destDir, 'cancion.opus');
+  await fs.writeFile(src, 'audio');
+  // Confirmar que el rename directo falla acá (si no, el test no
+  // estaría probando el camino EXDEV).
+  await assert.rejects(fs.rename(src, dest), (err) => err.code === 'EXDEV');
+  await moveFile(src, dest);
+  assert.equal(await fs.readFile(dest, 'utf8'), 'audio');
+  await assert.rejects(fs.access(src), (err) => err.code === 'ENOENT');
+  await fs.rm(srcDir, { recursive: true, force: true });
+  await fs.rm(destDir, { recursive: true, force: true });
+});
+
+test('moveFile usa rename cuando es el mismo filesystem y propaga otros errores', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-move-'));
+  const src = path.join(tmp, 'a.opus');
+  const dest = path.join(tmp, 'b.opus');
+  await fs.writeFile(src, 'audio');
+  await moveFile(src, dest);
+  assert.equal(await fs.readFile(dest, 'utf8'), 'audio');
+  await assert.rejects(fs.access(src), (err) => err.code === 'ENOENT');
+  // Origen inexistente: el error (ENOENT, no EXDEV) se propaga.
+  await assert.rejects(moveFile(path.join(tmp, 'no-existe.opus'), dest), (err) => err.code === 'ENOENT');
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+test('downloadSpotify no pasa una plantilla con .opus a spotdl (sin doble extensión)', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
+  const { run, calls } = fakeSpotdlRun(oneSpotifySong());
+  const result = await downloadSpotify(SPOTIFY_URL, {
+    run, musicDir: tmp, scan: async () => 1, parseFile: fakeParseFile, fetchImpl: noFetch,
+  });
+  assert.deepEqual(result.downloaded, ['The Weeknd/After Hours/Blinding Lights.opus']);
+  const dl = calls.find((c) => c[1] === 'download');
+  const template = dl[dl.indexOf('--output') + 1];
+  assert.equal(template.endsWith('.opus'), false);
+  // El archivo final tiene una sola extensión.
+  const stat = await fs.stat(path.join(tmp, 'The Weeknd', 'After Hours', 'Blinding Lights.opus'));
+  assert.equal(stat.isFile(), true);
   assert.equal(isDownloadBusy(), false);
   await fs.rm(tmp, { recursive: true, force: true });
 });

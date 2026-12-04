@@ -58,6 +58,8 @@ function fakeYtSearchRun() {
 // Ejecutor falso que simula spotdl para una búsqueda por texto:
 // `spotdl download <query>` crea el .opus en el staging según la
 // plantilla --output (spotdl resuelve el texto buscándolo en Spotify).
+// Como spotdl/yt-dlp en la vida real, agrega la extensión `.opus` a la
+// plantilla (la plantilla no debe llevarla).
 function fakeSpotdlSearchRun() {
   const calls = [];
   const run = async (cmd, args) => {
@@ -67,10 +69,10 @@ function fakeSpotdlSearchRun() {
     }
     if (args[0] === 'download') {
       const template = args[args.indexOf('--output') + 1];
-      const outPath = template
+      const outPath = `${template
         .replace('{artist}', 'Artista Spot')
         .replace('{album}', 'Álbum Spot')
-        .replace('{title}', 'Tema Spot');
+        .replace('{title}', 'Tema Spot')}.opus`;
       await fs.promises.mkdir(path.dirname(outPath), { recursive: true });
       await fs.promises.writeFile(outPath, '');
       return { stdout: '', stderr: '' };

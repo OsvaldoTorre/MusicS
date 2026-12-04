@@ -131,6 +131,22 @@ export async function findExistingDir(parentDir, name) {
   return path.join(parentDir, name);
 }
 
+// Mueve un archivo, incluso entre filesystems distintos: `fs.rename`
+// falla con EXDEV cuando el origen y el destino están en dispositivos
+// distintos (el staging de spotdl está en /tmp y /music es un volumen
+// montado en otro filesystem), así que en ese caso se copia el archivo
+// y se borra el original. Cualquier otro error se propaga tal cual.
+// Exportada para probarla.
+export async function moveFile(src, dest) {
+  try {
+    await fs.rename(src, dest);
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+    await fs.copyFile(src, dest);
+    await fs.unlink(src);
+  }
+}
+
 // Borra un directorio solo si quedó vacío (nunca borra con contenido):
 // es lo que deja limpia la biblioteca cuando una descarga falla después
 // de crear la carpeta de artista/álbum. Exportada para probarla.
@@ -279,6 +295,13 @@ async function uniqueOutPath(dir, baseName) {
 }
 
 async function downloadItem(item, musicDir, run, ytDlp, ffmpeg = 'ffmpeg', cover = null) {
+  // Defensa: sin una URL válida de YouTube, yt-dlp recibiría el texto
+  // "undefined" y fallaría con un error críptico (`'undefined' is not
+  // a valid URL`). Mejor fallar acá con un mensaje claro, antes de
+  // crear carpetas o llamar a yt-dlp.
+  if (!item || typeof item.url !== 'string' || !validateYouTubeUrl(item.url)) {
+    throw fail(502, `no se encontró la canción "${item?.title || 'sin título'}" en YouTube`);
+  }
   const artistDir = await findExistingDir(musicDir, sanitizeName(item.artist || 'Sin artista'));
   const albumDir = await findExistingDir(artistDir, sanitizeName(item.album || 'Singles'));
   try {
@@ -376,6 +399,10 @@ async function downloadYouTubeItems(resolveItemsFn, deps = {}) {
         fetchImpl,
         sleep: deps.sleep,
       });
+      // `enrichItem` solo devuelve título/artista/álbum: el resto del
+      // ítem (sobre todo `url` y `thumbnail`) se conserva del original.
+      // Sin esto, downloadItem recibía `url` indefinida y yt-dlp
+      // fallaba con `'undefined' is not a valid URL`.
       // Portada (ver server/src/cover.js): Deezer, iTunes o la
       // miniatura del video. Nunca falla la descarga: si no hay
       // portada, el ítem queda sin ella (placeholder).
@@ -385,7 +412,7 @@ async function downloadYouTubeItems(resolveItemsFn, deps = {}) {
         album: done.album,
         thumbnailUrl: item.thumbnail || null,
       }, { fetchImpl });
-      enriched.push({ ...done, cover });
+      enriched.push({ ...item, ...done, cover });
     }
     const downloaded = [];
     for (const item of enriched) {
@@ -417,7 +444,12 @@ async function resolveSearchItem(query, run, ytDlp) {
   }
   const url = meta.webpage_url || meta.url
     || (meta.id ? `https://www.youtube.com/watch?v=${meta.id}` : null);
-  if (!url) throw fail(502, 'YouTube no devolvió ningún resultado para esa búsqueda');
+  // Sin una URL válida no hay nada que descargar: fallar acá con un
+  // mensaje claro, en vez de pasarle "undefined" a yt-dlp (que
+  // respondería con el críptico `'undefined' is not a valid URL`).
+  if (!url || !validateYouTubeUrl(url)) {
+    throw fail(502, `no se encontró "${query}" en YouTube`);
+  }
   return [{
     title: meta.title || meta.id || 'Sin título',
     artist: meta.artist || meta.uploader || meta.channel || null,
@@ -474,9 +506,11 @@ function parseJsonArray(stdout, what) {
 // Descarga una canción de Spotify a un staging, como Opus a 192 kbps.
 // La plantilla usa los metadatos de Spotify, así que el staging queda
 // como Artista/Álbum/Canción.opus; después cada archivo se reubica según
-// sus metadatos reales (ver moveStagedFile).
+// sus metadatos reales (ver moveStagedFile). La plantilla NO lleva la
+// extensión: spotdl (vía yt-dlp) agrega `.opus` al descargar, así que
+// con `{title}.opus` el archivo quedaba `Canción.opus.opus`.
 async function downloadSpotifyTrack(trackUrl, stagingDir, run, spotdl) {
-  const output = path.join(stagingDir, '{artist}', '{album}', '{title}.opus');
+  const output = path.join(stagingDir, '{artist}', '{album}', '{title}');
   try {
     await run(spotdl, [
       'download', trackUrl,
@@ -580,7 +614,10 @@ async function moveStagedFile(stagedPath, stagingDir, musicDir, parseFile, enric
       });
       if (cover) await embedCover(stagedPath, cover, enrichDeps.run, enrichDeps.ffmpeg || 'ffmpeg');
     }
-    await fs.rename(stagedPath, file);
+    // El staging está en /tmp y la biblioteca en /music (un volumen
+    // montado en otro filesystem): `fs.rename` fallaría con EXDEV, así
+    // que se mueve con moveFile (copia + borrado si hace falta).
+    await moveFile(stagedPath, file);
   } catch (err) {
     // Si mover el archivo falla, no quedan carpetas vacías de
     // artista/álbum: solo se borran si quedaron vacías.
