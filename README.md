@@ -412,6 +412,37 @@ guarda el audio como **Opus a 192 kbps** en
 mayúsculas o acentos, la reutiliza). Al terminar, la biblioteca se
 escanea sola y las canciones aparecen en la app.
 
+### Cómo se identifican artista y álbum
+
+Una descarga de YouTube casi nunca trae artista ni álbum (yt-dlp solo
+los conoce si el video trae metadatos de YouTube Music), y sin ellos
+la canción aparecía solo con el nombre, sin carpeta de artista ni
+letra. Antes de guardar el archivo, el servidor identifica los
+metadatos en este orden:
+
+1. **Metadatos de la descarga**: los que traiga spotdl (Spotify) o los
+   que yt-dlp sí pudo extraer del video.
+2. **Parseo del título**: si el título es "Artista - Título" (por
+   ejemplo "Selena - Amor Prohibido (Official Video)"), se separa
+   artista y título, quitando sufijos como "(Official Video)".
+3. **MusicBrainz**: si sigue faltando el álbum, se busca la grabación
+   por artista + título en [MusicBrainz](https://musicbrainz.org)
+   (API gratuita, sin clave, 1 petición por segundo, con User-Agent
+   propio de MusicS). Se prefiere el álbum homónimo o un álbum de
+   estudio antes que un recopilatorio.
+
+Con los datos identificados, el archivo se etiqueta (artista, título y
+álbum) con ffmpeg —sin recodificar— y se guarda en
+`MUSIC_DIR/Artista/Álbum/Canción.opus`, reutilizando las carpetas que
+ya existan. Al terminar, además del escaneo, arranca sola la búsqueda
+de letras: como la canción ya tiene artista y título, lrclib le puede
+encontrar su `.lrc`.
+
+Si no se identifica nada (por ejemplo, un video con título raro o sin
+coincidencia en MusicBrainz), la descarga **no falla**: la canción se
+guarda como antes, con el artista del canal o "Sin artista" y la
+carpeta "Singles".
+
 - **yt-dlp (YouTube)**: descarga el audio del video de YouTube con
   `yt-dlp` + `ffmpeg`. Acepta links de `youtube.com`,
   `www.youtube.com`, `music.youtube.com`, `youtu.be` y sus subdominios.

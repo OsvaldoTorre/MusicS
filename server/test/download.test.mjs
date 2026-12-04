@@ -126,6 +126,13 @@ test('downloadYouTube rechaza una segunda descarga mientras hay una en curso (40
         stderr: '',
       };
     }
+    if (args[0] === '-y') {
+      // ffmpeg: etiquetado de metadatos, copia la entrada a la salida.
+      const input = args[args.indexOf('-i') + 1];
+      const output = args.at(-1);
+      await fs.copyFile(input, output);
+      return { stdout: '', stderr: '' };
+    }
     // La descarga real: queda esperando hasta que el test la libere.
     await started;
     const outPath = args[args.indexOf('-o') + 1];
@@ -203,6 +210,13 @@ function fakeSpotdlRun(songs) {
     if (args[0] === 'save') {
       return { stdout: JSON.stringify(songs), stderr: '' };
     }
+    if (args[0] === '-y') {
+      // ffmpeg: etiquetado de metadatos, copia la entrada a la salida.
+      const input = args[args.indexOf('-i') + 1];
+      const output = args.at(-1);
+      await fs.copyFile(input, output);
+      return { stdout: '', stderr: '' };
+    }
     if (args[0] === 'download') {
       const song = songs.find((s) => s.url === args[1]);
       assert.ok(song, 'spotdl download con URL desconocida: ' + args[1]);
@@ -233,6 +247,13 @@ function fakeYtDlpRun() {
         stdout: JSON.stringify({ title: 'Canción', uploader: 'Artista', album: 'Álbum' }),
         stderr: '',
       };
+    }
+    if (args[0] === '-y') {
+      // ffmpeg: etiquetado de metadatos, copia la entrada a la salida.
+      const input = args[args.indexOf('-i') + 1];
+      const output = args.at(-1);
+      await fs.copyFile(input, output);
+      return { stdout: '', stderr: '' };
     }
     const outPath = args[args.indexOf('-o') + 1];
     await fs.mkdir(path.dirname(outPath), { recursive: true });
@@ -419,4 +440,144 @@ test('downloadSpotify rechaza URL inválida sin tocar spotdl', async () => {
   );
   assert.equal(calls, 0);
   assert.equal(isDownloadBusy(), false);
+});
+
+// ---- Enriquecimiento de metadatos (ver server/src/enrich.js) ----
+
+// Respuesta simulada de MusicBrainz para "Amor Prohibido" de Selena.
+const MB_SELENA = {
+  recordings: [
+    {
+      title: 'Amor prohibido',
+      'artist-credit': [{ name: 'Selena', artist: { name: 'Selena' } }],
+      releases: [{
+        title: 'VH1: Las 100 + grandiosas canciones de los 90s en español',
+        'release-group': {
+          title: 'VH1: Las 100 + grandiosas canciones de los 90s en español',
+          'primary-type': 'Other',
+          'secondary-types': ['Compilation'],
+        },
+      }],
+    },
+    {
+      title: 'Amor prohibido',
+      'artist-credit': [{ name: 'Selena', artist: { name: 'Selena' } }],
+      releases: [{
+        title: 'Dreaming Of You (30th Anniversary/Remastered 2025)',
+        'release-group': {
+          title: 'Dreaming Of You',
+          'primary-type': 'Album',
+          'secondary-types': [],
+        },
+      }],
+    },
+  ],
+};
+
+function fakeMbFetch(data) {
+  return async () => ({ ok: true, json: async () => data });
+}
+
+const noSleep = async () => {};
+
+// Ejecutor falso que simula yt-dlp para un video sin metadatos reales:
+// título "Artista - Título (Official Video)" y artista = canal.
+function fakeYtDlpRunNoMeta() {
+  const calls = [];
+  const run = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args.includes('--version') || args.includes('-version')) {
+      return { stdout: 'ok', stderr: '' };
+    }
+    if (args.includes('--dump-json')) {
+      return {
+        stdout: JSON.stringify({
+          title: 'Selena - Amor Prohibido (Official Video)',
+          uploader: 'SelenaVEVO',
+          channel: 'SelenaVEVO',
+        }),
+        stderr: '',
+      };
+    }
+    if (args[0] === '-y') {
+      const input = args[args.indexOf('-i') + 1];
+      const output = args.at(-1);
+      await fs.copyFile(input, output);
+      return { stdout: '', stderr: '' };
+    }
+    const outPath = args[args.indexOf('-o') + 1];
+    await fs.mkdir(path.dirname(outPath), { recursive: true });
+    await fs.writeFile(`${outPath}.opus`, '');
+    return { stdout: '', stderr: '' };
+  };
+  return { run, calls };
+}
+
+test('downloadYouTube enriquece metadatos y organiza en Artista/Álbum', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
+  const { run } = fakeYtDlpRunNoMeta();
+  let lyricsStarted = false;
+  const result = await downloadYouTube(YOUTUBE_URL, {
+    run,
+    musicDir: tmp,
+    scan: async () => 1,
+    fetchImpl: fakeMbFetch(MB_SELENA),
+    sleep: noSleep,
+    startLyricsJob: () => { lyricsStarted = true; },
+  });
+  assert.deepEqual(result.downloaded, [
+    'Selena/Dreaming Of You (30th AnniversaryRemastered 2025)/Amor Prohibido.opus',
+  ]);
+  assert.equal(result.tracks, 1);
+  const stat = await fs.stat(path.join(
+    tmp, 'Selena', 'Dreaming Of You (30th AnniversaryRemastered 2025)', 'Amor Prohibido.opus',
+  ));
+  assert.equal(stat.isFile(), true);
+  // La canción nueva entra en el flujo de letras.
+  assert.equal(lyricsStarted, true);
+  assert.equal(isDownloadBusy(), false);
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+test('downloadYouTube sigue funcionando si MusicBrainz falla', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
+  const { run } = fakeYtDlpRunNoMeta();
+  const failingFetch = async () => { throw new Error('sin red'); };
+  const result = await downloadYouTube(YOUTUBE_URL, {
+    run,
+    musicDir: tmp,
+    scan: async () => 1,
+    fetchImpl: failingFetch,
+    sleep: noSleep,
+    startLyricsJob: () => {},
+  });
+  // Sin identificación: el artista parseado y la carpeta Singles.
+  assert.deepEqual(result.downloaded, ['Selena/Singles/Amor Prohibido.opus']);
+  assert.equal(isDownloadBusy(), false);
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+test('downloadSpotify identifica por el nombre si el archivo no tiene metadatos', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'musics-download-'));
+  const songs = [{
+    name: 'Selena - Amor Prohibido',
+    artist: '',
+    album: '',
+    url: SPOTIFY_URL,
+  }];
+  const { run } = fakeSpotdlRun(songs);
+  const result = await downloadSpotify(SPOTIFY_URL, {
+    run,
+    musicDir: tmp,
+    scan: async () => 1,
+    parseFile: async () => { throw new Error('sin tags'); },
+    fetchImpl: fakeMbFetch(MB_SELENA),
+    sleep: noSleep,
+    startLyricsJob: () => {},
+  });
+  assert.deepEqual(result.downloaded, [
+    'Selena/Dreaming Of You (30th AnniversaryRemastered 2025)/Amor Prohibido.opus',
+  ]);
+  assert.equal(isDownloadBusy(), false);
+  await fs.rm(tmp, { recursive: true, force: true });
 });

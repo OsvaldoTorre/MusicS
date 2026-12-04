@@ -5,7 +5,11 @@
 // Todo se ejecuta con execFile SIN shell: la URL nunca se concatena en
 // un comando, siempre va como argumento. Los archivos quedan en
 // MUSIC_DIR/Artista/Álbum como Opus a 192 kbps y después se escanea la
-// biblioteca para que aparezcan en MusicS.
+// biblioteca para que aparezcan en MusicS. Antes de guardar, los
+// metadatos se enriquecen (ver server/src/enrich.js): parseo
+// "Artista - Título" y álbum por MusicBrainz, y el archivo se etiqueta
+// con ffmpeg; al terminar se arranca la búsqueda de letras para que las
+// canciones nuevas entren en el flujo de letras (lrclib).
 //
 // Limitaciones:
 // - Una sola descarga a la vez (segundo intento -> 409).
@@ -29,6 +33,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { enrichItem, tagOpusFile } from './enrich.js';
 
 // scanLibrary se importa de forma perezosa (solo cuando hace falta y no
 // se inyectó otro en deps): así este módulo se puede probar sin cargar
@@ -172,6 +177,21 @@ function isPlaylistUrl(url) {
   }
 }
 
+// Arranca en segundo plano la búsqueda de letras faltantes para que
+// las canciones recién descargadas entren en el flujo de letras
+// (lrclib): ya vienen con artista y título identificados, así que la
+// búsqueda las puede encontrar. Nunca rompe la descarga: si no se
+// puede arrancar, solo se registra. `deps.startLyricsJob` permite
+// inyectar un doble en tests; en producción se importa lyrics.js.
+async function triggerLyricsJob(deps) {
+  try {
+    const start = deps.startLyricsJob || (await import('./lyrics.js')).startLyricsJob;
+    start();
+  } catch (err) {
+    console.error('Letras LRC: no se pudo arrancar la búsqueda tras la descarga:', err.message);
+  }
+}
+
 // Devuelve la lista de ítems a descargar: { title, artist, album, url }.
 async function resolveItems(url, run, ytDlp) {
   if (!isPlaylistUrl(url)) {
@@ -183,9 +203,15 @@ async function resolveItems(url, run, ytDlp) {
       if (err.statusCode) throw err;
       throw fail(502, `no se pudo leer la canción: ${shortError(err)}`);
     }
+    // `artist`/`album` de yt-dlp solo existen si el video trae
+    // metadatos de YouTube Music; si no, el artista es el canal y el
+    // álbum queda en null. `artistFromChannel` le dice al
+    // enriquecimiento que ese artista no es un metadato real y que
+    // puede reemplazarlo parseando "Artista - Título".
     return [{
       title: meta.title || meta.id || 'Sin título',
       artist: meta.artist || meta.uploader || meta.channel || null,
+      artistFromChannel: !meta.artist,
       album: meta.album || null,
       url,
     }];
@@ -205,6 +231,7 @@ async function resolveItems(url, run, ytDlp) {
   return entries.slice(0, MAX_PLAYLIST_ITEMS).map((entry) => ({
     title: entry.title || entry.id || 'Sin título',
     artist: entry.uploader || entry.channel || data.uploader || data.channel || null,
+    artistFromChannel: true,
     album,
     url: entry.id ? `https://www.youtube.com/watch?v=${entry.id}` : (entry.url || url),
   }));
@@ -229,7 +256,7 @@ async function uniqueOutPath(dir, baseName) {
   }
 }
 
-async function downloadItem(item, musicDir, run, ytDlp) {
+async function downloadItem(item, musicDir, run, ytDlp, ffmpeg = 'ffmpeg') {
   const artistDir = await findExistingDir(musicDir, sanitizeName(item.artist || 'Sin artista'));
   const albumDir = await findExistingDir(artistDir, sanitizeName(item.album || 'Singles'));
   try {
@@ -262,6 +289,12 @@ async function downloadItem(item, musicDir, run, ytDlp) {
   } catch {
     throw fail(502, `yt-dlp terminó pero no generó el archivo de "${item.title}"`);
   }
+  // yt-dlp no embebe metadatos en el audio: sin esto, el escaneo solo
+  // vería el nombre del archivo. Se etiquetan artista/título/álbum
+  // (identificados por el enriquecimiento) con ffmpeg, sin recodificar.
+  // Si el etiquetado falla, la descarga igual sirve: solo se pierde la
+  // info (tagOpusFile nunca lanza).
+  await tagOpusFile(file, { title: item.title, artist: item.artist, album: item.album }, run, ffmpeg);
   return path.relative(musicDir, file).split(path.sep).join('/');
 }
 
@@ -289,11 +322,25 @@ async function downloadYouTubeItems(resolveItemsFn, deps = {}) {
   try {
     await checkTools(run, [[ytDlp, ['--version']], [ffmpeg, ['-version']]], 'yt-dlp/ffmpeg no disponibles en el servidor');
     const items = await resolveItemsFn(run, ytDlp);
-    const downloaded = [];
+    // Enriquecimiento de metadatos (ver server/src/enrich.js): parseo
+    // "Artista - Título" y álbum por MusicBrainz, antes de decidir las
+    // carpetas. Nunca falla la descarga: si no se identifica nada, el
+    // ítem queda como lo resolvió yt-dlp.
+    const enriched = [];
     for (const item of items) {
-      downloaded.push(await downloadItem(item, musicDir, run, ytDlp));
+      enriched.push(await enrichItem(item, {
+        fetchImpl: deps.fetchImpl || deps.fetch || globalThis.fetch,
+        sleep: deps.sleep,
+      }));
+    }
+    const downloaded = [];
+    for (const item of enriched) {
+      downloaded.push(await downloadItem(item, musicDir, run, ytDlp, ffmpeg));
     }
     const tracks = await scan();
+    // Las canciones nuevas ya tienen artista y título: arrancar la
+    // búsqueda de letras para que lrclib les encuentre su .lrc.
+    await triggerLyricsJob(deps);
     return { downloaded, tracks };
   } finally {
     busy = false;
@@ -318,6 +365,7 @@ async function resolveSearchItem(query, run, ytDlp) {
   return [{
     title: meta.title || meta.id || 'Sin título',
     artist: meta.artist || meta.uploader || meta.channel || null,
+    artistFromChannel: !meta.artist,
     album: meta.album || null,
     url,
   }];
@@ -409,9 +457,12 @@ async function collectOpusFiles(dir) {
 // Mueve un .opus del staging a su destino final en la biblioteca,
 // según sus metadatos reales (artista, álbum, título). Si los metadatos
 // no se pueden leer, usa las carpetas que spotdl creó en el staging
-// (Artista/Álbum/Canción.opus). Sin álbum usa "Singles". Devuelve la
+// (Artista/Álbum/Canción.opus). Y si no hay metadatos de ningún tipo,
+// intenta identificar la canción por el nombre del archivo (parseo
+// "Artista - Título" + MusicBrainz, ver server/src/enrich.js) y la
+// etiqueta antes de moverla. Sin álbum usa "Singles". Devuelve la
 // ruta relativa a musicDir, como downloadItem.
-async function moveStagedFile(stagedPath, stagingDir, musicDir, parseFile) {
+async function moveStagedFile(stagedPath, stagingDir, musicDir, parseFile, enrichDeps = {}) {
   const rel = path.relative(stagingDir, stagedPath);
   const parts = rel.split(path.sep);
   let common = null;
@@ -422,9 +473,20 @@ async function moveStagedFile(stagedPath, stagingDir, musicDir, parseFile) {
     common = null; // Sin metadatos legibles: se usan las carpetas del staging.
   }
   const fromStaging = common === null && parts.length >= 3;
-  const artist = common?.artist || common?.albumartist || (fromStaging ? parts[0] : null);
-  const album = common?.album || (fromStaging ? parts[1] : null);
-  const title = common?.title || path.basename(stagedPath, '.opus');
+  let artist = common?.artist || common?.albumartist || (fromStaging ? parts[0] : null);
+  let album = common?.album || (fromStaging ? parts[1] : null);
+  let title = common?.title || path.basename(stagedPath, '.opus');
+
+  // Sin artista ni álbum de ningún lado: identificar por el nombre
+  // del archivo antes de ubicarlo (si no se identifica nada, queda
+  // como antes: "Sin artista"/"Singles").
+  let enriched = null;
+  if (!artist && !album) {
+    enriched = await enrichItem({ title, artist, album }, enrichDeps);
+    artist = enriched.artist;
+    album = enriched.album;
+    title = enriched.title;
+  }
 
   const artistDir = await findExistingDir(musicDir, sanitizeName(artist || 'Sin artista'));
   const albumDir = await findExistingDir(artistDir, sanitizeName(album || 'Singles'));
@@ -439,6 +501,11 @@ async function moveStagedFile(stagedPath, stagingDir, musicDir, parseFile) {
 
   const outPath = await uniqueOutPath(albumDir, sanitizeName(title));
   const file = `${outPath}.opus`;
+  // Si el enriquecimiento identificó algo, etiquetar el archivo antes
+  // de moverlo para que el escaneo lo lea con artista y álbum.
+  if (enriched && (enriched.artist || enriched.album) && enrichDeps.run) {
+    await tagOpusFile(stagedPath, { title, artist, album }, enrichDeps.run, enrichDeps.ffmpeg || 'ffmpeg');
+  }
   await fs.rename(stagedPath, file);
   return path.relative(musicDir, file).split(path.sep).join('/');
 }
@@ -485,10 +552,18 @@ async function downloadSpotifyItems(resolveItemsFn, deps = {}) {
       for (const staged of await collectOpusFiles(staging)) {
         if (moved.has(staged)) continue;
         moved.add(staged);
-        downloaded.push(await moveStagedFile(staged, staging, musicDir, parseFile));
+        downloaded.push(await moveStagedFile(staged, staging, musicDir, parseFile, {
+          fetchImpl: deps.fetchImpl || deps.fetch || globalThis.fetch,
+          sleep: deps.sleep,
+          run,
+          ffmpeg,
+        }));
       }
     }
     const tracks = await scan();
+    // Igual que en el flujo de yt-dlp: que las canciones nuevas entren
+    // en la búsqueda de letras.
+    await triggerLyricsJob(deps);
     return { downloaded, tracks, tool: 'spotdl' };
   } finally {
     busy = false;
