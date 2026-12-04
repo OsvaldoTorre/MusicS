@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../state/auth';
+import { useNavDepth } from '../state/nav';
 import { usePlayer } from '../state/player';
 import { MiniPlayer } from './MiniPlayer';
 import { Icon } from './icons';
@@ -7,8 +8,9 @@ import type { IconName } from './icons';
 
 // Navegación igual que el vanilla: sidebar en escritorio, barra
 // inferior en móvil, mini-reproductor persistente, navegación tipo app
-// con botón Volver y atrás del sistema (HashRouter: cada vista es una
-// entrada del historial del navegador).
+// con botón Volver. El botón atrás del sistema está deshabilitado (ver
+// src/state/nav.tsx): las vistas viven en una pila en memoria
+// (MemoryRouter), no en el historial del navegador.
 const SIDE_NAV: Array<{ to: string; label: string; icon: IconName; guest?: boolean }> = [
   { to: '/inicio', label: 'Inicio', icon: 'home', guest: true },
   { to: '/buscar', label: 'Buscar', icon: 'search', guest: true },
@@ -81,15 +83,18 @@ export function Layout() {
   );
 }
 
-// Botón Volver: atrás del historial; si no hay a dónde volver, a Inicio.
+// Botón Volver: atrás en la pila interna de la app; si no hay vista
+// anterior (pila en la raíz), a Inicio. Nunca toca el historial del
+// navegador: el botón atrás del sistema está deshabilitado.
 export function BackButton({ fallback = '/inicio' }: { fallback?: string }) {
   const navigate = useNavigate();
+  const depth = useNavDepth();
   return (
     <button
       type="button"
       className="ghost back-btn"
       onClick={() => {
-        if (window.history.length > 1) navigate(-1);
+        if (depth > 1) navigate(-1);
         else navigate(fallback);
       }}
     >

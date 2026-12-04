@@ -94,7 +94,9 @@ for (const width of [360, 390]) {
       await expectNoHorizontalScroll(page);
 
       // Reproductor completo: letra sincronizada y botón Karaoke.
-      await page.goto('/#/reproductor');
+      // La navegación es interna (MemoryRouter): se abre tocando la
+      // mini-barra, no cambiando el hash.
+      await page.locator('#barNow').click();
       await expect(page.getByTestId('full-title')).toHaveText(TRACKS[0].title);
       const lyrics = page.getByTestId('player-lyrics');
       await expect(lyrics.locator('.line').nth(0)).toHaveText('Primera línea de la letra');
@@ -112,11 +114,43 @@ for (const width of [360, 390]) {
       await expect(lyrics.locator('.line.active')).toHaveText('Tercera línea de la letra');
 
       // Botón Karaoke: abre el karaoke con la misma canción.
+      // (La URL no cambia: la navegación es interna, MemoryRouter.)
       await page.getByTestId('karaoke-btn').click();
-      await expect(page).toHaveURL(/#\/karaoke/);
       await expect(page.getByTestId('karaoke-track')).toContainText('Lo Busqué');
       const karaokeLyrics = page.getByTestId('karaoke-lyrics');
       await expect(karaokeLyrics.locator('.line').nth(0)).toHaveText('Primera línea de la letra');
+      await expectNoHorizontalScroll(page);
+    });
+
+    test(`atrás del sistema deshabilitado a ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await stubApi(page, true);
+      await page.goto('/#/inicio');
+      await expect(page.getByRole('heading', { name: 'Tu biblioteca' })).toBeVisible();
+
+      // Inicio → Buscar → Reproductor (tocando una tarjeta y la mini-barra).
+      await page.locator('[data-testid="library-grid"] .card').first().click();
+      await expect(page.getByTestId('mini-player')).toBeVisible();
+      await page.getByTestId('bottom-nav').getByText('Buscar').click();
+      await expect(page.getByRole('heading', { name: 'Buscar' })).toBeVisible();
+      await page.locator('#barNow').click();
+      await expect(page.getByTestId('full-title')).toHaveText(TRACKS[0].title);
+
+      // (a) Atrás del sistema no cambia la vista ni muestra el login.
+      await page.goBack();
+      await expect(page.getByTestId('full-title')).toHaveText(TRACKS[0].title);
+      await expect(page.locator('#loginForm')).toHaveCount(0);
+
+      // (b) Volver recorre el flujo: Reproductor → Buscar → Inicio.
+      await page.getByText('‹ Volver').first().click();
+      await expect(page.getByRole('heading', { name: 'Buscar' })).toBeVisible();
+      await page.getByText('‹ Volver').first().click();
+      await expect(page.getByRole('heading', { name: 'Tu biblioteca' })).toBeVisible();
+
+      // (c) Atrás del sistema en Inicio no hace nada (no muestra el login).
+      await page.goBack();
+      await expect(page.getByRole('heading', { name: 'Tu biblioteca' })).toBeVisible();
+      await expect(page.locator('#loginForm')).toHaveCount(0);
       await expectNoHorizontalScroll(page);
     });
   });

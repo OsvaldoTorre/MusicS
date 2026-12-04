@@ -1,6 +1,7 @@
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { AuthProvider, useAuth } from './state/auth';
+import { NavStackProvider, SystemBackBlocker } from './state/nav';
 import { PlayerProvider } from './state/player';
 import { ComingSoon } from './pages/ComingSoon';
 import { HomePage } from './pages/Home';
@@ -39,9 +40,11 @@ export function App() {
   return (
     <AuthProvider>
       <PlayerProvider>
-        <HashRouter>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
+        <MemoryRouter initialEntries={initialEntries()}>
+          <SystemBackBlocker />
+          <NavStackProvider>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
             <Route
               element={
                 <RequireAuth>
@@ -123,8 +126,19 @@ export function App() {
               <Route path="*" element={<Navigate to="/inicio" replace />} />
             </Route>
           </Routes>
-        </HashRouter>
+          </NavStackProvider>
+        </MemoryRouter>
       </PlayerProvider>
     </AuthProvider>
   );
+}
+
+// Entradas iniciales del router en memoria: si la app se abrió con un
+// hash (#/buscar), se restaura esa vista; si no, '/' (que redirige a
+// /inicio o a /login según la sesión). Después de cargar, el hash ya no
+// manda: la navegación es interna y el botón atrás está bloqueado.
+function initialEntries(): string[] {
+  const hash = window.location.hash;
+  if (hash.startsWith('#/')) return [hash.slice(1)];
+  return ['/'];
 }
